@@ -1,60 +1,323 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vija – Vietnamese ⇄ Japanese Translation</title>
+<title>Vija · Việt ⇄ Nhật / ベトナム語⇄日本語</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; }
-  .row { display: flex; gap: 8px; margin: 8px 0; }
-  input, select, button { font-size: 16px; padding: 8px; }
-  button { cursor: pointer; }
-  #rec { flex: 1; padding: 14px; font-size: 16px; border-radius: 8px; }
-  #rec.on { background: #e5484d; color: #fff; }
-  #hf { flex: 1; padding: 14px; font-size: 16px; background: #2f855a; color: #fff; border: 1px solid #2f855a; border-radius: 8px; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+    background: #fafafa;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+  }
+  h2 { font-size: 18px; margin: 4px 0 12px; text-align: center; }
+  .card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .label { font-size: 13px; color: #475569; margin-bottom: 6px; font-weight: 600; }
+  .row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  input, select, button {
+    font-size: 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  input, select { width: 100%; background: #fff; }
+  button { cursor: pointer; background: #fff; font-weight: 600; user-select: none; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary { background: #2563eb; color: #fff; border-color: #2563eb; width: 100%; }
+  .btn-secondary { background: #f1f5f9; color: #0f172a; }
+  .btn-sm { min-height: 36px; padding: 6px 10px; font-size: 14px; }
+  .btn-danger { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
+  .inline-join { display: flex; gap: 8px; }
+  .inline-join input { flex: 1; text-transform: uppercase; letter-spacing: 1px; }
+  .inline-join button { width: auto; white-space: nowrap; }
+  .err-banner {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+  .room-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    border-top: 1px solid #f1f5f9;
+  }
+  .room-item:first-child { border-top: none; padding-top: 2px; }
+  .room-code { font-weight: 700; font-size: 16px; letter-spacing: 1px; }
+  .room-meta { font-size: 13px; color: #475569; margin-top: 2px; }
+  .empty-hint { font-size: 14px; color: #64748b; padding: 8px 0; }
+
+  #room { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .room-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .room-actions { display: flex; gap: 6px; }
+  #presence {
+    margin: 8px 0 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  #presence.waiting { background: #fef3c7; color: #92400e; }
+  #presence.ready { background: #dcfce7; color: #166534; }
+  #log {
+    flex: 1;
+    overflow-y: auto;
+    margin: 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 2px;
+  }
+  .msg {
+    padding: 10px 12px;
+    border-radius: 12px;
+    max-width: 88%;
+    background: #e2e8f0;
+    color: #111;
+    word-break: break-word;
+  }
+  .msg.mine { align-self: flex-end; background: #dbeafe; }
+  .msg .main { font-size: 17px; line-height: 1.4; }
+  .msg .sub { font-size: 13px; color: #475569; margin-top: 4px; }
+  #status { color: #475569; min-height: 1.4em; font-size: 14px; margin: 4px 0; }
+  .controls { display: flex; gap: 8px; padding-top: 4px; }
+  #rec { flex: 1; min-height: 54px; font-size: 15px; border-radius: 10px; }
+  #rec.on { background: #e5484d; color: #fff; border-color: #e5484d; }
+  #hf {
+    flex: 1;
+    min-height: 54px;
+    font-size: 15px;
+    background: #2f855a;
+    color: #fff;
+    border: 1px solid #2f855a;
+    border-radius: 10px;
+  }
   #hf.on { background: #c53030; border-color: #c53030; }
-  #log { margin: 16px 0; display: flex; flex-direction: column; gap: 8px; }
-  .msg { padding: 8px 12px; border-radius: 10px; max-width: 85%; background: #eee; color: #111; }
-  .msg.mine { align-self: flex-end; background: #d6e8ff; }
-  .msg .main { font-size: 18px; }
-  .msg .sub { font-size: 13px; color: #555; margin-top: 4px; }
-  #status { color: #666; min-height: 1.4em; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
 </style>
 <script src="/static/handsfree.js"></script>
 </head>
 <body>
-<h2>Vija – Vietnamese ⇄ Japanese</h2>
+<h2>Vija · Thông dịch Việt ⇄ Nhật / ベトナム語⇄日本語</h2>
 
-<div id="join">
-  <div class="row"><input id="pw" type="password" placeholder="Password (if required)"></div>
-  <div class="row">
-    <select id="lang"><option value="vi">I speak Vietnamese (Tiếng Việt)</option><option value="ja">I speak Japanese (日本語)</option></select>
-    <button id="go">Join</button>
+<div id="lobby">
+  <div id="lobbyErr" class="err-banner hidden"></div>
+
+  <div class="card">
+    <div class="label">Mật khẩu &amp; Ngôn ngữ / パスワード・言語</div>
+    <div class="row">
+      <input id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu phòng / ルームパスワード">
+    </div>
+    <div class="row">
+      <select id="lang">
+        <option value="vi">Tôi nói Tiếng Việt (ベトナム語)</option>
+        <option value="ja">Tôi nói Tiếng Nhật (日本語)</option>
+      </select>
+    </div>
+    <div class="row" style="margin-bottom:0">
+      <button id="createRoomBtn" class="btn-primary">➕ Tạo phòng mới / 新しいルームを作成</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">Vào phòng bằng mã / ルームコードで参加</div>
+    <div class="inline-join">
+      <input id="roomCode" type="text" maxlength="12" placeholder="Nhập mã (VD: ABC234)">
+      <button id="joinCodeBtn" class="btn-secondary">Vào / 入室</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <div class="label" style="margin:0">Phòng đang chờ / 待機中のルーム</div>
+      <button id="refreshRoomsBtn" class="btn-sm btn-secondary">↻ Làm mới / 更新</button>
+    </div>
+    <div id="roomList" class="empty-hint">Nhấn Làm mới để xem danh sách phòng. / 更新を押して一覧を表示します。</div>
   </div>
 </div>
 
 <div id="room" class="hidden">
-  <div id="presence"></div>
+  <div class="room-header">
+    <div>
+      <span style="font-size:13px; color:#475569;">Phòng / ルーム:</span>
+      <strong id="roomBadge" class="room-code"></strong>
+    </div>
+    <div class="room-actions">
+      <button id="copyInviteBtn" class="btn-sm btn-secondary">🔗 Mời / 招待</button>
+      <button id="leaveBtn" class="btn-sm btn-danger">🚪 Rời / 退出</button>
+    </div>
+  </div>
+  <div id="presence" class="waiting">1/2 · Đang chờ người kia... / 相手を待っています...</div>
   <div id="log"></div>
   <div id="status"></div>
-  <div class="row">
-    <button id="rec">🎤 Push to Talk</button>
-    <button id="hf">🎧 Hands-Free Mode</button>
+  <div class="controls">
+    <button id="rec" disabled>🎤 Nhấn để nói<br><small>押して話す</small></button>
+    <button id="hf" disabled>🎧 Tự động nghe<br><small>ハンズフリー</small></button>
   </div>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let ws, myLang, recorder, chunks = [], stream, recording = false;
+let ws = null, myLang = "vi", currentRoom = null;
+let recorder = null, chunks = [], stream = null, recording = false;
 let authed = false;
 let hfActive = false, hfHandle = null;
 let isWaitingTranslation = false;
+let retries = 0, closedByServer = false, intentionalClose = false;
+let reconnectTimer = null;
+let cachedRooms = [];
+let serverHasPassword = true;
 
+function getClientId() {
+  let id = sessionStorage.getItem("vija_client_id");
+  if (!id) {
+    if (window.crypto && typeof crypto.randomUUID === "function") {
+      id = crypto.randomUUID();
+    } else if (window.crypto && typeof crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    } else {
+      id = String(Date.now()) + "-" + Math.random().toString(16).slice(2);
+    }
+    sessionStorage.setItem("vija_client_id", id);
+  }
+  return id;
+}
+
+const clientId = getClientId();
 if (sessionStorage.getItem("vija_pw")) $("pw").value = sessionStorage.getItem("vija_pw");
 if (sessionStorage.getItem("vija_lang")) $("lang").value = sessionStorage.getItem("vija_lang");
 
-let retries = 0, closedByServer = false;
+const urlRoom = new URLSearchParams(location.search).get("room");
+if (urlRoom) $("roomCode").value = urlRoom.trim().toUpperCase();
+
+function showLobbyError(msg) {
+  if (!msg) {
+    $("lobbyErr").textContent = "";
+    $("lobbyErr").classList.add("hidden");
+  } else {
+    $("lobbyErr").textContent = msg;
+    $("lobbyErr").classList.remove("hidden");
+  }
+}
+
+function authHeaders() {
+  return { "X-Access-Password": $("pw").value || "" };
+}
+
+function langPairText(langs) {
+  const hasVi = langs.includes("vi");
+  const hasJa = langs.includes("ja");
+  if (hasVi && hasJa) return "Đủ 2 người (Việt + Nhật) / 満員";
+  if (hasVi) return "Đang chờ Tiếng Nhật / 日本語待ち";
+  if (hasJa) return "Đang chờ Tiếng Việt / ベトナム語待ち";
+  return "Phòng trống / 空室";
+}
+
+function renderRooms(rooms) {
+  cachedRooms = rooms || [];
+  const box = $("roomList");
+  box.innerHTML = "";
+  if (!cachedRooms.length) {
+    box.className = "empty-hint";
+    box.textContent = "Chưa có phòng nào đang chờ. / 待機中のルームはありません。";
+    return;
+  }
+  box.className = "";
+  const selectedLang = $("lang").value;
+  for (const r of cachedRooms) {
+    const item = document.createElement("div");
+    item.className = "room-item";
+    const info = document.createElement("div");
+    const codeEl = document.createElement("div");
+    codeEl.className = "room-code";
+    codeEl.textContent = `${r.code} (${r.count}/2)`;
+    const metaEl = document.createElement("div");
+    metaEl.className = "room-meta";
+    metaEl.textContent = langPairText(r.langs || []);
+    info.append(codeEl, metaEl);
+
+    const btn = document.createElement("button");
+    btn.className = "btn-sm btn-secondary";
+    const full = r.count >= 2;
+    const sameLang = (r.langs || []).includes(selectedLang);
+    if (full) {
+      btn.textContent = "Đầy / 満員";
+      btn.disabled = true;
+    } else if (sameLang) {
+      btn.textContent = "Trùng ngôn ngữ / 重複";
+      btn.disabled = true;
+    } else {
+      btn.textContent = "Vào / 参加";
+      btn.onclick = () => joinExistingRoom(r.code);
+    }
+    item.append(info, btn);
+    box.appendChild(item);
+  }
+}
+
+async function loadRooms(silentAuthError = false) {
+  if (!silentAuthError) showLobbyError("");
+  try {
+    const res = await fetch("/api/rooms", { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (!silentAuthError) showLobbyError(data.detail || "Không tải được danh sách phòng. / 一覧を取得できませんでした。");
+      return false;
+    }
+    sessionStorage.setItem("vija_pw", $("pw").value);
+    renderRooms(data.rooms || []);
+    return true;
+  } catch (err) {
+    if (!silentAuthError) showLobbyError("Lỗi mạng khi tải danh sách phòng. / 通信エラーが発生しました。");
+    return false;
+  }
+}
+
+async function initLobby() {
+  try {
+    const res = await fetch("/health");
+    if (res.ok) {
+      const h = await res.json();
+      serverHasPassword = Boolean(h.has_password);
+      if (!serverHasPassword) {
+        $("pw").placeholder = "Không cần mật khẩu / パスワード不要";
+      }
+    }
+  } catch (e) {}
+  if (!serverHasPassword || $("pw").value) {
+    await loadRooms(true);
+  }
+}
 
 function sendAudio(wav) {
   if (ws && ws.readyState === WebSocket.OPEN && authed) {
@@ -75,7 +338,7 @@ function resumeCollection() {
   isWaitingTranslation = false;
   if (hfActive && hfHandle && hfHandle.resume) {
     hfHandle.resume();
-    $("status").textContent = "Listening continuously (hands-free)...";
+    $("status").textContent = "Đang nghe liên tục (tự động)... / 連続待機中...";
   }
 }
 
@@ -87,62 +350,220 @@ function stopHandsFreeMode() {
     hfHandle = null;
   }
   $("hf").classList.remove("on");
-  $("hf").textContent = "🎧 Hands-Free Mode";
-  $("rec").disabled = false;
-  $("status").textContent = "";
+  $("hf").innerHTML = "🎧 Tự động nghe<br><small>ハンズフリー</small>";
+  $("rec").disabled = !authed;
+  if (authed) $("status").textContent = "";
 }
 
-function connect() {
+function stopRecordingIfAny() {
+  if (recording && recorder) {
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    try { recorder.stop(); } catch (e) {}
+  }
+  chunks = [];
+  recording = false;
+  if (stream) {
+    try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    stream = null;
+  }
+  $("rec").classList.remove("on");
+  $("rec").innerHTML = "🎤 Nhấn để nói<br><small>押して話す</small>";
+}
+
+function enterRoomView(code) {
+  $("roomBadge").textContent = code;
+  $("lobby").classList.add("hidden");
+  $("room").classList.remove("hidden");
+}
+
+function backToLobby(errorMsg) {
+  stopRecordingIfAny();
+  stopHandsFreeMode();
+  $("rec").disabled = true;
+  $("hf").disabled = true;
+  $("room").classList.add("hidden");
+  $("lobby").classList.remove("hidden");
+  $("log").innerHTML = "";
+  $("status").textContent = "";
+  currentRoom = null;
+  showLobbyError(errorMsg || "");
+}
+
+function connect(code, isReconnect = false) {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const prevWs = ws;
+  ws = null;
+  if (prevWs && (prevWs.readyState === WebSocket.OPEN || prevWs.readyState === WebSocket.CONNECTING)) {
+    try { prevWs.close(); } catch (e) {}
+  }
+
+  currentRoom = code.trim().toUpperCase();
+  myLang = $("lang").value;
+  intentionalClose = false;
+  closedByServer = false;
+  authed = false;
+  enterRoomView(currentRoom);
+  $("status").textContent = "Đang kết nối... / 接続中...";
+  $("rec").disabled = true;
+  $("hf").disabled = true;
+
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws?lang=${myLang}`);
-  ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "hello", token: $("pw").value }));
+  const qs = `room=${encodeURIComponent(currentRoom)}&lang=${encodeURIComponent(myLang)}${isReconnect ? "&reconnect=1" : ""}`;
+  const sock = new WebSocket(`${proto}://${location.host}/ws?${qs}`);
+  ws = sock;
+
+  sock.onopen = () => {
+    if (ws !== sock) return;
+    sock.send(JSON.stringify({ type: "hello", token: $("pw").value, clientId }));
     sessionStorage.setItem("vija_pw", $("pw").value);
     sessionStorage.setItem("vija_lang", myLang);
-    authed = true;
-    retries = 0;
-    $("rec").disabled = false;
-    $("hf").disabled = false;
-    $("status").textContent = "";
   };
-  ws.onmessage = (e) => handle(JSON.parse(e.data));
-  ws.onclose = () => {
+  sock.onmessage = (e) => {
+    if (ws !== sock) return;
+    handle(JSON.parse(e.data));
+  };
+  sock.onclose = () => {
+    if (ws !== sock) return;
     authed = false;
     $("rec").disabled = true;
     $("hf").disabled = true;
     if (hfActive) stopHandsFreeMode();
-    if (closedByServer || retries >= 5) { $("status").textContent = "Disconnected."; return; }
+    if (intentionalClose || closedByServer) return;
+    if (retries >= 5) {
+      $("status").textContent = "Mất kết nối. Hãy rời phòng và thử lại. / 接続が切れました。退室してやり直してください。";
+      return;
+    }
     const wait = Math.min(1000 * 2 ** retries++, 10000);
-    $("status").textContent = `Connection lost, reconnecting in ${wait / 1000}s...`;
-    setTimeout(connect, wait);
+    $("status").textContent = `Mất kết nối, thử lại sau ${wait / 1000}s... / ${wait / 1000}秒後に再接続します...`;
+    reconnectTimer = setTimeout(() => {
+      if (!intentionalClose && !closedByServer && currentRoom) {
+        connect(currentRoom, true);
+      }
+    }, wait);
   };
 }
 
-$("go").onclick = () => {
-  myLang = $("lang").value;
-  connect();
-  $("join").classList.add("hidden");
-  $("room").classList.remove("hidden");
+function joinExistingRoom(code) {
+  const clean = (code || "").trim().toUpperCase();
+  if (!clean) {
+    showLobbyError("Vui lòng nhập mã phòng. / ルームコードを入力してください。");
+    return;
+  }
+  showLobbyError("");
+  retries = 0;
+  connect(clean, false);
+}
+
+$("createRoomBtn").onclick = async () => {
+  showLobbyError("");
+  $("createRoomBtn").disabled = true;
+  try {
+    const res = await fetch("/api/rooms", { method: "POST", headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.code) {
+      showLobbyError(data.detail || "Không tạo được phòng mới. / ルームを作成できませんでした。");
+      return;
+    }
+    sessionStorage.setItem("vija_pw", $("pw").value);
+    retries = 0;
+    connect(data.code, false);
+  } catch (err) {
+    showLobbyError("Lỗi mạng khi tạo phòng. / 通信エラーが発生しました。");
+  } finally {
+    $("createRoomBtn").disabled = false;
+  }
+};
+
+$("joinCodeBtn").onclick = () => joinExistingRoom($("roomCode").value);
+$("roomCode").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("joinCodeBtn").click();
+});
+$("pw").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") loadRooms(false);
+});
+$("refreshRoomsBtn").onclick = () => loadRooms(false);
+$("lang").onchange = () => {
+  sessionStorage.setItem("vija_lang", $("lang").value);
+  if (cachedRooms.length) renderRooms(cachedRooms);
+};
+
+$("leaveBtn").onclick = () => {
+  intentionalClose = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (ws) {
+    try { ws.close(); } catch (e) {}
+    ws = null;
+  }
+  backToLobby("");
+  loadRooms(true);
+};
+
+$("copyInviteBtn").onclick = async () => {
+  if (!currentRoom) return;
+  const url = `${location.origin}/?room=${encodeURIComponent(currentRoom)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch (e) {
+    const tmp = document.createElement("input");
+    tmp.value = url;
+    document.body.appendChild(tmp);
+    tmp.select();
+    document.execCommand("copy");
+    tmp.remove();
+  }
+  const orig = "🔗 Mời / 招待";
+  $("copyInviteBtn").textContent = "✓ Đã chép / コピー済";
+  setTimeout(() => { $("copyInviteBtn").textContent = orig; }, 1800);
 };
 
 function handle(m) {
-  if (m.type === "fatal") { closedByServer = true; alert(m.text); location.reload(); }
-  else if (m.type === "presence") {
-    $("presence").textContent = `${m.count}/2 connected`;
+  if (m.type === "fatal") {
+    closedByServer = true;
+    const msg = m.text || "Kết nối bị từ chối. / 接続が拒否されました。";
+    if (ws) {
+      try { ws.close(); } catch (e) {}
+    }
+    backToLobby(msg);
+    if (m.code !== "invalid_password" && m.code !== "auth_locked") {
+      loadRooms(true);
+    }
+    return;
   }
-  else if (m.type === "status") {
-    $("status").textContent = m.text;
-    if (m.text === "Không nghe thấy giọng nói." || m.text === "No speech detected." || m.text === "") {
+  if (m.type === "presence") {
+    authed = true;
+    retries = 0;
+    $("rec").disabled = hfActive;
+    $("hf").disabled = false;
+    $("status").textContent = hfActive
+      ? "Đang nghe liên tục (tự động)... / 連続待機中..."
+      : "";
+    if (m.count < 2) {
+      $("presence").className = "waiting";
+      $("presence").textContent = `${m.count}/2 · Đang chờ người kia... / 相手を待っています...`;
+    } else {
+      $("presence").className = "ready";
+      $("presence").textContent = "2/2 · Đã kết nối đủ 2 người / 通訳の準備完了";
+    }
+  } else if (m.type === "status") {
+    $("status").textContent = m.text || "";
+    if (m.code === "no_speech" || m.code === "done" || m.text === "") {
       resumeCollection();
     }
-  }
-  else if (m.type === "error") {
+  } else if (m.type === "error") {
     $("status").textContent = "⚠ " + m.text;
     resumeCollection();
-  }
-  else if (m.type === "message") {
+  } else if (m.type === "message") {
     addMessage(m);
-    resumeCollection();
+    if (m.speaker === myLang) {
+      resumeCollection();
+    }
   }
 }
 
@@ -153,8 +574,10 @@ function addMessage(m) {
   const main = document.createElement("div"), sub = document.createElement("div");
   main.className = "main"; sub.className = "sub";
   main.textContent = mine ? m.original : m.translated;
-  sub.textContent = mine ? "→ " + m.translated : "Original: " + m.original;
-  if (mine && m.timings_ms) sub.textContent += `  (⏱ ${(m.timings_ms.total / 1000).toFixed(1)}s)`;
+  sub.textContent = mine ? "→ " + m.translated : "Gốc / 原文: " + m.original;
+  if (mine && m.timings_ms && typeof m.timings_ms.total === "number") {
+    sub.textContent += `  (⏱ ${(m.timings_ms.total / 1000).toFixed(1)}s)`;
+  }
   box.append(main, sub);
   $("log").appendChild(box);
   box.scrollIntoView({ behavior: "smooth" });
@@ -164,30 +587,38 @@ $("rec").onclick = async () => {
   if (hfActive) stopHandsFreeMode();
   if (!recording) {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { $("status").textContent = "⚠ Unable to access microphone (HTTPS or localhost required)."; return; }
+    catch {
+      $("status").textContent = "⚠ Không truy cập được micro (cần HTTPS). / マイクにアクセスできません（HTTPSが必要です）。";
+      return;
+    }
     chunks = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = (e) => chunks.push(e.data);
     recorder.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
       if (chunks.length === 0) return;
       try {
         const blob = new Blob(chunks);
         if (blob.size === 0) return;
         const wav = await toWav16k(blob);
-        sendAudio(wav);
+        if (wav) sendAudio(wav);
       } catch (err) {
         console.error("Audio processing error:", err);
-        $("status").textContent = "⚠ Microphone audio processing error.";
+        $("status").textContent = "⚠ Lỗi xử lý âm thanh. / 音声処理エラー。";
       }
     };
     recorder.start();
     recording = true;
-    $("rec").classList.add("on"); $("rec").textContent = "⏹ Stop";
+    $("rec").classList.add("on");
+    $("rec").innerHTML = "⏹ Dừng<br><small>停止</small>";
   } else {
     recorder.stop();
     recording = false;
-    $("rec").classList.remove("on"); $("rec").textContent = "🎤 Push to Talk";
+    $("rec").classList.remove("on");
+    $("rec").innerHTML = "🎤 Nhấn để nói<br><small>押して話す</small>";
   }
 };
 
@@ -197,13 +628,13 @@ $("hf").onclick = async () => {
   } else {
     if (recording) $("rec").click();
     try {
-      $("status").textContent = "Activating hands-free microphone...";
+      $("status").textContent = "Đang bật micro tự động... / マイクを起動中...";
       hfHandle = await startHandsFree({
         onUtterance: async (utterance, sampleRate) => {
           if (isWaitingTranslation) return;
           if (!ws || ws.readyState !== WebSocket.OPEN || !authed) return;
           pauseCollection();
-          $("status").textContent = "Processing...";
+          $("status").textContent = "Đang xử lý... / 処理中...";
           try {
             const downsampled = resample(utterance, sampleRate, 16000);
             const wav = encodeWav(downsampled, 16000);
@@ -212,24 +643,26 @@ $("hf").onclick = async () => {
             }
           } catch (err) {
             console.error("WAV encoding error:", err);
-            $("status").textContent = "⚠ Audio processing error.";
+            $("status").textContent = "⚠ Lỗi xử lý âm thanh. / 音声処理エラー。";
             resumeCollection();
           }
         },
         onLevel: (level, speaking) => {
           if (hfActive && !isWaitingTranslation) {
-            $("status").textContent = speaking ? "Speaking..." : "Listening continuously (hands-free)...";
+            $("status").textContent = speaking
+              ? "Đang nói... / 発話中..."
+              : "Đang nghe liên tục (tự động)... / 連続待機中...";
           }
         },
       });
       hfActive = true;
       $("hf").classList.add("on");
-      $("hf").textContent = "⏹ Stop Hands-Free";
+      $("hf").innerHTML = "⏹ Dừng tự động<br><small>停止</small>";
       $("rec").disabled = true;
-      $("status").textContent = "Listening continuously (hands-free)...";
+      $("status").textContent = "Đang nghe liên tục (tự động)... / 連続待機中...";
     } catch (err) {
       console.error("Unable to start hands-free mode:", err);
-      $("status").textContent = "⚠ Unable to access hands-free mic (HTTPS or localhost required).";
+      $("status").textContent = "⚠ Không truy cập được micro (cần HTTPS). / マイクにアクセスできません（HTTPSが必要です）。";
       stopHandsFreeMode();
     }
   }
@@ -240,7 +673,9 @@ async function toWav16k(blob) {
   const ctx = new AudioContext();
   const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
   await ctx.close();
-  const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const len = Math.ceil(decoded.duration * 16000);
+  if (len <= 0) return null;
+  const off = new OfflineAudioContext(1, len, 16000);
   const src = off.createBufferSource();
   src.buffer = decoded; src.connect(off.destination); src.start();
   const rendered = await off.startRendering();
@@ -258,6 +693,8 @@ function encodeWav(samples, rate) {
   for (const s of samples) { const x = Math.max(-1, Math.min(1, s)); v.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7fff, true); o += 2; }
   return buf;
 }
+
+initLobby();
 </script>
 </body>
 </html>

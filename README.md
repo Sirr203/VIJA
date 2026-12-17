@@ -60,7 +60,21 @@ docker compose logs cloudflared | grep -o 'https://[a-z0-9-]*\.trycloudflare\.co
 ```
 The last command prints a temporary public HTTPS URL (it changes on every restart). Caddy is also reachable locally at `http://localhost:8080`. Stop everything with `docker compose down`.
 
-The container runs as a non-root user and has a healthcheck on `/healthz`; Caddy blocks `/healthz` from outside.
+The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASSWORD=1`), runs with `--workers 1`, and exposes `GET /health` for health checks (Caddy blocks `/healthz` from outside).
+
+## Deploy to Render (Free Tier via Docker)
+
+1. Push this repository to GitHub and create a new **Web Service** on [Render](https://render.com) connected to the repo.
+2. Select **Docker** as the Runtime/Language (Render uses the root `Dockerfile`), and choose the **Free** instance type (**1 instance only** — rooms and conversation context are stored in RAM, so never scale beyond 1 instance or 1 worker).
+3. Configure **Health Check Path** to `/health`.
+4. Add the required **Environment Variables** in Render:
+   - `GROQ_API_KEY`: your Groq API key.
+   - `ACCESS_PASSWORD`: strong room password (**required** — the container refuses to start if empty when `REQUIRE_PASSWORD=1` or `RENDER` is set).
+   - `TRUST_PROXY`: `1` (required behind Render's reverse proxy so password brute-force limits track the real client IP via `X-Forwarded-For`).
+   - Optional: `MAX_ROOMS=20`, `ROOM_IDLE_TTL_S=300`, `TONE=auto`.
+5. Deploy! Render injects `PORT` dynamically (handled by `Dockerfile` via `${PORT:-8000}` and `--workers 1`) and provides an `https://...onrender.com` URL so browser microphones work directly on phones and PCs.
+
+> **Free-tier note:** Render Free instances sleep after ~15 minutes of inactivity. Waking up takes a few seconds and clears any in-memory rooms.
 
 ## Configuration Reference (.env)
 
@@ -74,8 +88,11 @@ The container runs as a non-root user and has a healthcheck on `/healthz`; Caddy
 | `GROQ_ASR_MODEL` | `whisper-large-v3` | Speech recognition model on Groq |
 | `MT_FALLBACK` | `none` | Fallback translator if primary service fails or times out (`none` / `groq` / `gemini`) |
 | `TONE` | `auto` | Translation tone: `auto` (preserves original nuance), `polite` (polite style, です/ます), `casual` (informal style) |
-| `ACCESS_PASSWORD` | *(Empty)* | Room access password; logs a warning on startup if left empty |
-| `TRUST_PROXY` | `0` | Set to `1` behind Cloudflare Tunnel / Reverse Proxy to read client IP correctly |
+| `ACCESS_PASSWORD` | *(Empty)* | Room & lobby API access password (mandatory when `REQUIRE_PASSWORD=1` or on Render) |
+| `REQUIRE_PASSWORD` | `0` (`1` in Docker) | Refuse server startup if `ACCESS_PASSWORD` is empty |
+| `TRUST_PROXY` | `0` | Set to `1` behind Render / Cloudflare Tunnel / Reverse Proxy to read client IP from `X-Forwarded-For` |
+| `MAX_ROOMS` | `20` | Maximum concurrent active/pending rooms held in RAM |
+| `ROOM_IDLE_TTL_S` | `300` | Seconds before an empty room created via `POST /api/rooms` with no WebSocket join expires |
 | `AUDIO_PER_MIN` | `15` | Maximum number of voice segments allowed per minute per user |
 | `MAX_AUDIO_S` | `30` | Maximum recording duration per utterance (seconds) |
 | `MIN_SPEECH_DBFS`| `-48` | Minimum audio energy threshold (dBFS) for speech activity detection |

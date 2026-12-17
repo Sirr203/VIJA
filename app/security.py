@@ -22,15 +22,17 @@ def client_ip(headers: Any, peer_host: str | None, trust_proxy: bool) -> str:
     if trust_proxy and headers:
         lookup: dict[str, str] = {}
         if isinstance(headers, dict):
-            lookup = {k.lower(): str(v) for k, v in headers.items()}
+            for k, v in headers.items():
+                lookup.setdefault(k.lower(), str(v))
         elif hasattr(headers, "items"):
-            lookup = {k.lower(): str(v) for k, v in headers.items()}
+            for k, v in headers.items():
+                lookup.setdefault(k.lower(), str(v))
         elif isinstance(headers, (list, tuple)):
             for item in headers:
                 if len(item) == 2:
                     k = item[0].decode("latin1").lower() if isinstance(item[0], bytes) else str(item[0]).lower()
                     v = item[1].decode("latin1") if isinstance(item[1], bytes) else str(item[1])
-                    lookup[k] = v
+                    lookup.setdefault(k, v)
 
         for header_name in ("cf-connecting-ip", "x-forwarded-for"):
             val = lookup.get(header_name)

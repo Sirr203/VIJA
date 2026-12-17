@@ -43,6 +43,16 @@ class SecurityTests(unittest.TestCase):
         # trust_proxy=True nhưng không có header: dùng peer_host
         self.assertEqual(client_ip({}, "10.0.0.2", trust_proxy=True), "10.0.0.2")
 
+        # Nhiều header x-forwarded-for dạng list tuples: giữ IP đầu tiên
+        self.assertEqual(
+            client_ip(
+                [(b"x-forwarded-for", b"203.0.113.9"), (b"x-forwarded-for", b"10.0.0.1")],
+                "127.0.0.1",
+                trust_proxy=True,
+            ),
+            "203.0.113.9",
+        )
+
     def test_sliding_window_rate_limiter(self):
         now = [100.0]
         sw = SlidingWindow(limit=3, period=60.0, clock=lambda: now[0])
