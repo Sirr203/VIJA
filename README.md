@@ -25,6 +25,7 @@ flowchart LR
    ```
    *(To use Gemini as an alternate provider, also install: `pip install -r requirements-gemini.txt`)*
    *(To use optional local CPU providers, also install: `pip install -r requirements-local.txt` — see [Local CPU providers](#local-cpu-providers-optional))*
+   *(To run the MT benchmark script, also install benchmark-only dependencies: `pip install -r requirements-bench.txt`)*
 
 2. **Configure environment:**
    Copy `.env.example` to `.env` and fill in your `GROQ_API_KEY` (available for free at [console.groq.com](https://console.groq.com)):
@@ -122,7 +123,7 @@ GROQ_ASR_MODEL=whisper-large-v3
 GROQ_MT_MODEL=openai/gpt-oss-120b
 ```
 
-> **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified / chưa kiểm chứng**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
+> **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
 
 ### Local CPU providers (optional)
 
@@ -148,8 +149,41 @@ Local providers are **optional** and are not installed by default or in the Dock
 
 ## Benchmark Results
 
-### Two-Way Latency
-Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translation (`openai/gpt-oss-120b` per `GROQ_MT_MODEL`):
+### Machine Translation: local vs Groq (draft references)
+
+`bench_mt.py` translates the 50 pairs in `data/mt_eval.json` in both directions and reports corpus chrF, per-request latency (median / p90), and peak process RSS. Each provider runs in its own subprocess so peak RAM is isolated.
+
+> **Draft references — not ground truth:** `data/mt_eval.json` is AI-drafted Vietnamese–Japanese pairs, **not reviewed by a native speaker**, and is marked `"status": "draft_unverified"`. The chrF numbers below are only a rough relative signal and must **not** be cited as a quality verdict until a native speaker reviews the references.
+
+Install the benchmark-only dependency (`sacrebleu`; not installed by default or in Docker), then run:
+
+```bash
+pip install -r requirements-bench.txt
+python bench_mt.py --providers groq,local
+```
+
+Measured local run (2026-12-18; Windows 11 `10.0.26300`, Python 3.12.3, 6 logical CPUs, 7,549.3 MB RAM, CPU-only; `LOCAL_MT_MODEL=models/nllb-200-distilled-600M-ct2-int8`, `LOCAL_MT_COMPUTE_TYPE=int8`, `LOCAL_MT_BEAM_SIZE=2`):
+
+```bash
+python bench_mt.py --provider local --json-out C:\Users\ACER\AppData\Local\Temp\opencode\bench_mt_local.json
+```
+
+| Provider | Direction | n ok/att | chrF* (draft refs) | MT latency median / p90 | Peak RSS / delta | Notes |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| local — NLLB-200 distilled 600M, CTranslate2 int8, CPU | vi → ja | 50/50 | 36.81 | 566.0 / 723.6 ms | 999.0 MB / +978.2 MB | 7.6 s model warmup excluded from per-request timing |
+| local — same model/process | ja → vi | 50/50 | 53.49 | 676.6 / 824.8 ms | 999.0 MB / +978.2 MB | 50 requests |
+| Groq — `openai/gpt-oss-120b` | vi → ja / ja → vi | 0/1 | n/a | n/a | 39.6 MB (error path only) | **not measured live:** HTTP 401 `expired_api_key` |
+
+Groq live comparison was attempted with `python bench_mt.py --provider groq --limit 1 --pace-groq 0 --max-consecutive-errors 1`, which failed on the first request with `HTTP 401 ... "code":"expired_api_key"` (the key in the local `.env` is expired). No fresh Groq chrF/latency/RAM measurements were produced on this machine; replace the key and rerun `python bench_mt.py --providers groq,local` to obtain them.
+
+*Limitations:*
+- `data/mt_eval.json` is a draft and has not been validated by native speakers; chrF is computed only against those draft references (n = 50 text pairs, not audio clips).
+- Local latency and RSS are single-run measurements and vary slightly between runs on the same machine (an earlier run on this machine measured vi → ja 574.2 / 744.7 ms and ja → vi 669.1 / 881.4 ms median / p90).
+- NLLB-200 is not an LLM and ignores `tone` and conversation `context` (see [Local CPU providers](#local-cpu-providers-optional)).
+- Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the historical Groq audio-clip latency table below.
+
+### Two-Way Voice Latency (historical Groq run)
+Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translation (`openai/gpt-oss-120b` per `GROQ_MT_MODEL`). These values are from an earlier run and were **not re-measured** on the current machine:
 
 | Direction | ASR (median / p90) | MT (median / p90) | End-to-End (median / p90) | Notes |
 | :--- | :---: | :---: | :---: | :--- |
@@ -158,20 +192,23 @@ Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translati
 
 *(Note: Evaluated on n = 20 clips per direction cut from public videos and tested manually. Several Japanese audio clips are very short, resulting in lower transcription and translation times).*
 
-### Recognition Accuracy (WER / CER)
+### Recognition Accuracy (WER / CER — historical Groq run)
 
 | Language | Metric | Whisper (Groq) | Notes |
 | :--- | :---: | :---: | :--- |
-| **Vietnamese** (`refs_vi.json`) | WER | 9.4% | n = 5 clips with ground truth references |
-| **Japanese** (`refs_ja.json`) | CER | Not measured | n = 20 clips without reference transcripts |
+| **Vietnamese** (`refs_vi.json`) | WER | 9.4% | historical CSV: n = 5 clips with non-empty references (15 of 20 refs empty); not re-measured |
+| **Japanese** (`refs_ja.json`) | CER | Not measured | 0 of 20 references are non-empty; `bench_two_step_ja2vi_groq.csv` has 0 scored rows |
 
-*Note: Translation quality has not been evaluated by native speakers.*
+- The 9.4% Vietnamese WER is the mean of the 5 scored rows (`score` values 0.067, 0.129, 0.070, 0.068, 0.136) in `bench_two_step_vi2ja_groq.csv`; n = 5 is too small for statistical confidence.
+- Audio clips are excluded from this repository (`audio/` is gitignored), so WER/CER cannot be re-measured here without local audio recordings. Run `python bench.py refs_vi.json ./audio --src Vietnamese --dst Japanese --tag groq` with your own audio if needed.
+- Translation quality has not been evaluated by native speakers.
 
 ---
 
 ## Test Data
 
 - **Data Source:** Audio clips were sampled from public videos for private testing and are excluded from the repository (enforced via `.gitignore`).
+- **MT Evaluation Draft:** `data/mt_eval.json` contains 50 AI-drafted Vietnamese–Japanese text pairs, explicitly marked `draft_unverified` and not reviewed by a native speaker; it is used only by `bench_mt.py` for rough relative comparisons.
 - **Latency Variability:** Clip durations vary, so latency figures are intended for general reference.
 - **Metric Evaluation:** WER/CER accuracy scores are calculated solely for clips with valid ground truth references (clips with empty string `""` in reference files bypass error calculations and record timing only).
 
