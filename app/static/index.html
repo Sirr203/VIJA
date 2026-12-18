@@ -142,6 +142,13 @@
         <option value="ja">Tôi nói Tiếng Nhật (日本語)</option>
       </select>
     </div>
+    <div class="row">
+      <select id="tone" title="Tone / 口調">
+        <option value="auto">Giọng dịch: Tự động / 口調: 自動</option>
+        <option value="polite">Giọng dịch: Lịch sự / 口調: 丁寧</option>
+        <option value="casual">Giọng dịch: Thân mật / 口調: カジュアル</option>
+      </select>
+    </div>
     <div class="row" style="margin-bottom:0">
       <button id="createRoomBtn" class="btn-primary">➕ Tạo phòng mới / 新しいルームを作成</button>
     </div>
@@ -216,6 +223,7 @@ function getClientId() {
 const clientId = getClientId();
 if (sessionStorage.getItem("vija_pw")) $("pw").value = sessionStorage.getItem("vija_pw");
 if (sessionStorage.getItem("vija_lang")) $("lang").value = sessionStorage.getItem("vija_lang");
+if (sessionStorage.getItem("vija_tone")) $("tone").value = sessionStorage.getItem("vija_tone");
 
 const urlRoom = new URLSearchParams(location.search).get("room");
 if (urlRoom) $("roomCode").value = urlRoom.trim().toUpperCase();
@@ -418,9 +426,10 @@ function connect(code, isReconnect = false) {
 
   sock.onopen = () => {
     if (ws !== sock) return;
-    sock.send(JSON.stringify({ type: "hello", token: $("pw").value, clientId }));
+    sock.send(JSON.stringify({ type: "hello", token: $("pw").value, clientId, tone: $("tone").value }));
     sessionStorage.setItem("vija_pw", $("pw").value);
     sessionStorage.setItem("vija_lang", myLang);
+    sessionStorage.setItem("vija_tone", $("tone").value);
   };
   sock.onmessage = (e) => {
     if (ws !== sock) return;

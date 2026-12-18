@@ -24,6 +24,7 @@ from app.security import (
 )
 from app.services.factory import build_interpreter
 from app.services.limits import WaitTooLong
+from app.services.prompts import normalize_tone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("google_genai.models").setLevel(logging.WARNING)
@@ -252,6 +253,7 @@ async def handle_audio(room: Room, peer: Peer, audio: bytes) -> None:
         result = await asyncio.to_thread(
             interpreter.interpret, audio, "audio/wav",
             LANG_NAMES[peer.lang], LANG_NAMES[other.lang], room.context(),
+            tone=peer.tone,
         )
     except Exception as exc:
         if isinstance(exc, WaitTooLong) or getattr(exc, "code", None) == 429:
@@ -351,7 +353,9 @@ async def ws_endpoint(ws: WebSocket, room: str = "", lang: str = "vi", reconnect
         cid = f"_anon_{uuid.uuid4().hex}"
 
     # 5. Synchronous room validation and join (no await between check and add)
-    peer = Peer(ws, lang, client_id=cid)
+    raw_tone = hello.get("tone")
+    tone = normalize_tone(raw_tone) if raw_tone is not None else None
+    peer = Peer(ws, lang, client_id=cid, tone=tone)
     res = rooms.join(room, peer, allow_create=bool(reconnect))
     if not res.ok or res.room is None:
         err_code = res.error or "room_not_found"

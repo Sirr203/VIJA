@@ -2,6 +2,15 @@
 import os
 
 DEFAULT_TONE = "auto"
+VALID_TONES = ("auto", "polite", "casual")
+
+
+def normalize_tone(tone: str | None = "auto") -> str:
+    """Normalize a tone value; missing/non-string/unrecognized values become 'auto'."""
+    if not isinstance(tone, str):
+        return DEFAULT_TONE
+    t = tone.strip().lower()
+    return t if t in VALID_TONES else DEFAULT_TONE
 
 
 def tone_instruction(tone: str | None = "auto") -> str:
@@ -11,7 +20,7 @@ def tone_instruction(tone: str | None = "auto") -> str:
     - casual: always casual (Japanese: plain form, Vietnamese: informal pronouns)
     - unrecognized value: defaults to auto
     """
-    t = (tone or DEFAULT_TONE).strip().lower()
+    t = normalize_tone(tone)
     if t == "polite":
         return (
             "- Tone and register: always polite. "

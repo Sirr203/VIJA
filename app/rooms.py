@@ -24,6 +24,7 @@ class Peer:
     ws: WebSocket
     lang: str
     client_id: str = ""
+    tone: str | None = None
 
     async def send(self, data: dict) -> None:
         try:

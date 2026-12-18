@@ -17,10 +17,7 @@ class TwoStepInterpreter(Interpreter):
         if not original:
             return Interpretation("", "", {"asr": int((t1 - t0) * 1000), "total": int((t1 - t0) * 1000)})
         active_tone = tone or self.tone
-        try:
-            translated = self.translator.translate(original, src, dst, context, tone=active_tone)
-        except TypeError:
-            translated = self.translator.translate(original, src, dst, context)
+        translated = self.translator.translate(original, src, dst, context, tone=active_tone)
         t2 = time.perf_counter()
         return Interpretation(
             original,
