@@ -5,7 +5,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.base import SpeechRecognizer
 from app.services.factory import build_interpreter
+from app.services.fallback import FallbackRecognizer
 from app.services.groq import GroqRecognizer, GroqTranslator
 from app.services.pipeline import TwoStepInterpreter
 
@@ -39,6 +41,39 @@ class FactoryDefaultsTests(unittest.TestCase):
             interp = build_interpreter()
             self.assertIsInstance(interp.recognizer, GeminiRecognizer)
             self.assertIsInstance(interp.translator, GeminiTranslator)
+
+    def test_asr_fallback_wraps_recognizers_and_passes_asr_max_wait(self):
+        primary = object()
+        secondary = object()
+        with patch.dict(os.environ, {
+            "GROQ_API_KEY": "gsk_test",
+            "ASR_PROVIDER": "groq",
+            "ASR_FALLBACK": "gemini",
+            "ASR_MAX_WAIT": "2.5",
+        }, clear=True), patch("app.services.factory._recognizer", side_effect=[primary, secondary]) as mock_rec:
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, FallbackRecognizer)
+        self.assertIs(interp.recognizer.primary, primary)
+        self.assertIs(interp.recognizer.secondary, secondary)
+        self.assertEqual(mock_rec.call_args_list[0].args, ("groq",))
+        self.assertEqual(mock_rec.call_args_list[0].kwargs, {"max_wait": 2.5})
+        self.assertEqual(mock_rec.call_args_list[1].args, ("gemini",))
+
+    def test_asr_fallback_same_as_primary_is_ignored(self):
+        with patch.dict(os.environ, {
+            "GROQ_API_KEY": "gsk_test",
+            "ASR_PROVIDER": "groq",
+            "ASR_FALLBACK": "groq",
+        }, clear=True):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, GroqRecognizer)
+        self.assertIsNone(interp.recognizer.max_wait)
+
+    def test_asr_fallback_env_defaults_to_none(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test"}, clear=True):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, GroqRecognizer)
+        self.assertIsNone(interp.recognizer.max_wait)
 
 
 class HealthzEndpointTests(unittest.TestCase):

@@ -92,12 +92,14 @@ def clean_transcript(result: dict) -> str:
 class GroqRecognizer(SpeechRecognizer):
     def __init__(self, http: GroqHTTP | None = None, model: str | None = None,
                  prompt: str | None = None, rpm: int | None = None,
-                 prompt_vi: str | None = None, prompt_ja: str | None = None):
+                 prompt_vi: str | None = None, prompt_ja: str | None = None,
+                 max_wait: float | None = None):
         self.http = http or GroqHTTP()
         self.model = model or os.getenv("GROQ_ASR_MODEL", DEFAULT_ASR_MODEL)
         self.prompt = prompt
         self.prompt_vi = prompt_vi
         self.prompt_ja = prompt_ja
+        self.max_wait = max_wait
         actual_rpm = rpm if rpm is not None else int(os.getenv("GROQ_ASR_RPM", str(DEFAULT_ASR_RPM)))
         self._limiter = RateLimiter(actual_rpm)
 
@@ -124,7 +126,7 @@ class GroqRecognizer(SpeechRecognizer):
         files = {"file": (f"audio{_extension(mime)}", audio, mime)}
 
         def call():
-            self._limiter.acquire()
+            self._limiter.acquire(self.max_wait)
             return self.http.post("/audio/transcriptions", data=data, files=files)
 
         try:

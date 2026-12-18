@@ -1,8 +1,33 @@
 import logging
 
-from app.services.base import Translator
+from app.services.base import SpeechRecognizer, Translator
+from app.services.limits import WaitTooLong, is_retryable
 
 log = logging.getLogger("vija.fallback")
+
+
+class FallbackRecognizer(SpeechRecognizer):
+    """Attempt primary recognizer; on WaitTooLong or 429/5xx, fallback to secondary."""
+
+    def __init__(self, primary: SpeechRecognizer, secondary: SpeechRecognizer):
+        self.primary, self.secondary = primary, secondary
+
+    @property
+    def model(self):
+        return getattr(self.primary, "model", None)
+
+    def transcribe(self, audio: bytes, mime: str, language: str) -> str:
+        try:
+            return self.primary.transcribe(audio, mime, language)
+        except Exception as exc:
+            if isinstance(exc, WaitTooLong) or is_retryable(exc):
+                log.warning(
+                    "Primary recognizer failed (%s: %s), falling back to secondary",
+                    type(exc).__name__,
+                    exc,
+                )
+                return self.secondary.transcribe(audio, mime, language)
+            raise
 
 
 class FallbackTranslator(Translator):

@@ -1,7 +1,7 @@
 import unittest
 
 from app.services.groq import ApiError, GroqRecognizer, GroqTranslator, clean_transcript
-from app.services.limits import with_retry
+from app.services.limits import RateLimiter, WaitTooLong, with_retry
 
 
 class FakeHTTP:
@@ -71,6 +71,17 @@ class RecognizerTests(unittest.TestCase):
         asr_empty = GroqRecognizer(http=http, prompt="", prompt_vi="", prompt_ja="")
         asr_empty.transcribe(b"x", "audio/wav", "Vietnamese")
         self.assertNotIn("prompt", http.calls[-1][1]["data"])
+
+    def test_max_wait_raises_wait_too_long_without_sleeping(self):
+        http = FakeHTTP({"text": "ok"})
+        asr = GroqRecognizer(http=http, rpm=1, max_wait=3)
+        slept = []
+        asr._limiter = RateLimiter(1, period=60, clock=lambda: 0.0, sleep=slept.append)
+        asr.transcribe(b"x", "audio/wav", "Vietnamese")
+        with self.assertRaises(WaitTooLong):
+            asr.transcribe(b"x", "audio/wav", "Vietnamese")
+        self.assertEqual(slept, [])
+        self.assertEqual(len(http.calls), 1)
 
 
 class TranslatorTests(unittest.TestCase):

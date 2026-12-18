@@ -35,6 +35,9 @@ MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MIN_SPEECH_S = float(os.getenv("MIN_SPEECH_S", "0.4"))
 MIN_SPEECH_DBFS = float(os.getenv("MIN_SPEECH_DBFS", "-48"))
 MAX_AUDIO_S = float(os.getenv("MAX_AUDIO_S", "30"))
+# TODO: AUDIO_PER_MIN is per-peer while GROQ_ASR_RPM is shared server-wide.
+# Preferred follow-up: a global token bucket per ASR provider derived from GROQ_ASR_RPM,
+# rather than statically lowering the per-peer default (multi-room load would still oversubscribe).
 AUDIO_PER_MIN = int(os.getenv("AUDIO_PER_MIN", "15"))
 AUTH_MAX_FAILS = int(os.getenv("AUTH_MAX_FAILS", "5"))
 AUTH_FAIL_WINDOW_S = float(os.getenv("AUTH_FAIL_WINDOW_S", "600"))
@@ -162,6 +165,7 @@ async def health():
         or os.getenv("MT_MODEL")
         or "openai/gpt-oss-120b"
     )
+    asr_fallback = os.getenv("ASR_FALLBACK", "none")
     mt_fallback = os.getenv("MT_FALLBACK", "none")
 
     room_list = rooms.list_rooms()
@@ -169,6 +173,7 @@ async def health():
         "ok": True,
         "asr_provider": asr_provider,
         "asr_model": asr_model,
+        "asr_fallback": asr_fallback,
         "mt_provider": mt_provider,
         "mt_model": mt_model,
         "mt_fallback": mt_fallback,

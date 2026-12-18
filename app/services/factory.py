@@ -3,13 +3,13 @@ import os
 from app.services.base import Interpreter, SpeechRecognizer, Translator
 
 
-def _recognizer(provider: str) -> SpeechRecognizer:
+def _recognizer(provider: str, max_wait: float | None = None) -> SpeechRecognizer:
     if provider == "groq":
         from app.services.groq import GroqRecognizer
-        return GroqRecognizer()
+        return GroqRecognizer(max_wait=max_wait)
     if provider == "gemini":
         from app.services.gemini import GeminiRecognizer
-        return GeminiRecognizer()
+        return GeminiRecognizer(max_wait=max_wait)
     raise ValueError(f"Invalid ASR_PROVIDER: {provider}")
 
 
@@ -28,6 +28,8 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
 
     MODE          two_step (default) | one_step (Gemini only)
     ASR_PROVIDER  groq (default) | gemini
+    ASR_FALLBACK  none (default) | groq | gemini  -- fallback when primary ASR fails or queues too long
+    ASR_MAX_WAIT  maximum seconds to wait on ASR rate limit before falling back
     MT_PROVIDER   groq (default) | gemini
     MT_FALLBACK   none (default) | groq | gemini  -- fallback when primary translator fails or queues too long
     MT_MAX_WAIT   maximum seconds to wait on rate limit before falling back
@@ -44,6 +46,14 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
     from app.services.pipeline import TwoStepInterpreter
 
     asr_provider = os.getenv("ASR_PROVIDER", "groq").lower()
+    asr_fallback = os.getenv("ASR_FALLBACK", "none").lower()
+    use_asr_fallback = asr_fallback != "none" and asr_fallback != asr_provider
+    asr_max_wait = float(os.getenv("ASR_MAX_WAIT", "3")) if use_asr_fallback else None
+    recognizer = _recognizer(asr_provider, max_wait=asr_max_wait)
+    if use_asr_fallback:
+        from app.services.fallback import FallbackRecognizer
+        recognizer = FallbackRecognizer(recognizer, _recognizer(asr_fallback))
+
     mt_provider = os.getenv("MT_PROVIDER", "groq").lower()
     fallback = os.getenv("MT_FALLBACK", "none").lower()
     use_fallback = fallback != "none" and fallback != mt_provider
@@ -53,4 +63,4 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
     if use_fallback:
         from app.services.fallback import FallbackTranslator
         translator = FallbackTranslator(translator, _translator(fallback, tone=tone), tone=tone)
-    return TwoStepInterpreter(_recognizer(asr_provider), translator, tone=tone)
+    return TwoStepInterpreter(recognizer, translator, tone=tone)

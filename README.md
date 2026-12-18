@@ -83,6 +83,8 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `GROQ_API_KEY` | *(Required)* | Groq API key for Whisper ASR and LLM MT |
 | `GEMINI_API_KEY` | *(Optional)* | Google Gemini API key (optional when using Gemini provider) |
 | `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini`) |
+| `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini`) |
+| `ASR_MAX_WAIT` | `3` | Maximum seconds to wait on ASR rate limit before falling back (when `ASR_FALLBACK` is enabled) |
 | `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini`) |
 | `GROQ_MT_MODEL` | `openai/gpt-oss-120b` | Translation model on Groq |
 | `GROQ_ASR_MODEL` | `whisper-large-v3` | Speech recognition model on Groq |
@@ -135,5 +137,5 @@ Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translati
 - **Hands-Free Mode:** Integrated AudioWorklet + VAD automatically segments utterances after ~0.8 s of silence. Using headphones is strongly recommended to prevent microphone acoustic feedback from device speakers.
 - **No Text Streaming:** Translated text is delivered in full once LLM generation finishes; token-by-token streaming is currently not supported.
 - **No Chunked Audio Streaming:** Voice segments are transmitted upon utterance completion rather than streamed incrementally.
-- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests.
+- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests. `AUDIO_PER_MIN=15` is a per-peer limit while `GROQ_ASR_RPM=20` is shared by the whole server, so a 2-peer room can offer 30 ASR requests/minute. Enable `ASR_FALLBACK` + `ASR_MAX_WAIT` to fail over instead of queueing for up to 60 s. TODO (not implemented): derive a server-wide ASR budget from `GROQ_ASR_RPM` via a shared token bucket; a simple `RPM / 2` per-peer default would still oversubscribe when multiple rooms are active.
 - **iOS Safari Support:** Requires further testing regarding MediaStream AudioContext permission constraints in newer iOS Safari versions.

@@ -85,8 +85,8 @@ class _Caller:
 
 
 class GeminiRecognizer(SpeechRecognizer):
-    def __init__(self, client=None, model: str = ASR_MODEL):
-        self._c = _Caller(client, model)
+    def __init__(self, client=None, model: str = ASR_MODEL, max_wait: float | None = None):
+        self._c = _Caller(client, model, max_wait)
 
     def transcribe(self, audio: bytes, mime: str, language: str) -> str:
         if types is None:
