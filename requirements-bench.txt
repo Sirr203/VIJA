@@ -1,0 +1,4 @@
+# Benchmark-only dependency for bench_mt.py (chrF metric).
+# Not required to run the server and not installed by default or in Docker.
+# Install with: pip install -r requirements-bench.txt
+sacrebleu==2.6.0
