@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+from urllib.parse import urlparse
 
 from app.services import prompts
 from app.services.base import SpeechRecognizer, Translator
@@ -10,6 +11,7 @@ from app.services.limits import RateLimiter, with_retry
 log = logging.getLogger("vija.groq")
 
 BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_HOST = "api.groq.com"
 TIMEOUT_S = 20.0
 
 DEFAULT_ASR_MODEL = "whisper-large-v3"
@@ -38,19 +40,37 @@ class ApiError(Exception):
             self.retry_after = None
 
 
-class GroqHTTP:
-    """Lightweight wrapper around httpx for test mocking."""
+def _env_base_url(name: str) -> str:
+    return (os.getenv(name) or "").strip() or BASE_URL
 
-    def __init__(self, api_key: str | None = None, timeout: float | None = None):
+
+class GroqHTTP:
+    """Lightweight wrapper around httpx for test mocking.
+
+    Accepts custom OpenAI-compatible base URLs. An API key is mandatory only when
+    the base URL targets api.groq.com; local/custom servers may run without a key.
+    """
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        timeout: float | None = None,
+        base_url: str | None = None,
+        transport=None,
+    ):
         import httpx  # Lazy import so tests can run without httpx installed
 
         self._httpx = httpx
-        key = api_key or os.getenv("GROQ_API_KEY")
-        if not key:
+        resolved_base_url = (base_url or BASE_URL).strip() or BASE_URL
+        key = (os.getenv("GROQ_API_KEY", "") if api_key is None else api_key).strip()
+        host = (urlparse(resolved_base_url).hostname or "").lower()
+        if not key and host == GROQ_HOST:
             raise ValueError("GROQ_API_KEY is not set in environment or .env")
+        self._base_url = resolved_base_url
         actual_timeout = timeout if timeout is not None else float(os.getenv("GROQ_TIMEOUT_S", str(TIMEOUT_S)))
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._client = httpx.Client(
-            base_url=BASE_URL, headers={"Authorization": f"Bearer {key}"}, timeout=actual_timeout
+            base_url=resolved_base_url, headers=headers, timeout=actual_timeout, transport=transport
         )
 
     def post(self, path: str, *, data=None, files=None, json=None) -> dict:
@@ -94,7 +114,7 @@ class GroqRecognizer(SpeechRecognizer):
                  prompt: str | None = None, rpm: int | None = None,
                  prompt_vi: str | None = None, prompt_ja: str | None = None,
                  max_wait: float | None = None):
-        self.http = http or GroqHTTP()
+        self.http = http or GroqHTTP(base_url=_env_base_url("GROQ_ASR_BASE_URL"))
         self.model = model or os.getenv("GROQ_ASR_MODEL", DEFAULT_ASR_MODEL)
         self.prompt = prompt
         self.prompt_vi = prompt_vi
@@ -147,7 +167,7 @@ class GroqTranslator(Translator):
         rpm: int | None = None,
         tone: str | None = None,
     ):
-        self.http = http or GroqHTTP()
+        self.http = http or GroqHTTP(base_url=_env_base_url("GROQ_MT_BASE_URL"))
         self.model = model or os.getenv("GROQ_MT_MODEL", DEFAULT_MT_MODEL)
         actual_rpm = rpm if rpm is not None else int(os.getenv("GROQ_MT_RPM", str(DEFAULT_MT_RPM)))
         self._limiter = RateLimiter(actual_rpm)

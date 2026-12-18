@@ -80,7 +80,9 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
-| `GROQ_API_KEY` | *(Required)* | Groq API key for Whisper ASR and LLM MT |
+| `GROQ_API_KEY` | *(Required for Groq)* | Groq API key for Whisper ASR and LLM MT. May be empty when both custom base URLs below target non-`api.groq.com` servers |
+| `GROQ_ASR_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for ASR (`/audio/transcriptions`) |
+| `GROQ_MT_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for MT (`/chat/completions`) |
 | `GEMINI_API_KEY` | *(Optional)* | Google Gemini API key (optional when using Gemini provider) |
 | `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini`) |
 | `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini`) |
@@ -98,6 +100,22 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `AUDIO_PER_MIN` | `15` | Maximum number of voice segments allowed per minute per user |
 | `MAX_AUDIO_S` | `30` | Maximum recording duration per utterance (seconds) |
 | `MIN_SPEECH_DBFS`| `-48` | Minimum audio energy threshold (dBFS) for speech activity detection |
+
+### Using a local OpenAI-compatible server (base URL override)
+
+`GROQ_ASR_BASE_URL` and `GROQ_MT_BASE_URL` let the existing Groq HTTP client talk to any server exposing OpenAI-compatible endpoints (`POST /audio/transcriptions` for ASR and `POST /chat/completions` for MT). When the host is not `api.groq.com`, `GROQ_API_KEY` may be left empty; when using `api.groq.com` without a key, startup still fails with a clear `GROQ_API_KEY` error.
+
+Example `.env` (point ASR and MT at local servers, or at the same server if it implements both endpoints):
+
+```dotenv
+GROQ_API_KEY=
+GROQ_ASR_BASE_URL=http://127.0.0.1:8001/v1
+GROQ_MT_BASE_URL=http://127.0.0.1:8002/v1
+GROQ_ASR_MODEL=whisper-large-v3
+GROQ_MT_MODEL=openai/gpt-oss-120b
+```
+
+> **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified / chưa kiểm chứng**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
 
 ---
 
