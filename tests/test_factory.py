@@ -75,6 +75,35 @@ class FactoryDefaultsTests(unittest.TestCase):
         self.assertIsInstance(interp.recognizer, GroqRecognizer)
         self.assertIsNone(interp.recognizer.max_wait)
 
+    def test_local_providers_are_registered_lazily(self):
+        asr_sentinel, mt_sentinel = object(), object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "local",
+            "MT_PROVIDER": "local",
+            "GROQ_API_KEY": "",
+        }, clear=True), \
+             patch("app.services.local.LocalRecognizer", return_value=asr_sentinel) as asr_cls, \
+             patch("app.services.local.LocalTranslator", return_value=mt_sentinel) as mt_cls:
+            interp = build_interpreter(tone="polite")
+        self.assertIs(interp.recognizer, asr_sentinel)
+        self.assertIs(interp.translator, mt_sentinel)
+        asr_cls.assert_called_once_with()
+        mt_cls.assert_called_once_with(tone="polite")
+
+    def test_local_asr_can_be_asr_fallback(self):
+        primary, secondary = object(), object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "groq",
+            "ASR_FALLBACK": "local",
+            "GROQ_API_KEY": "gsk_test",
+            "MT_PROVIDER": "groq",
+            "MT_FALLBACK": "none",
+        }, clear=True), \
+             patch("app.services.factory._recognizer", side_effect=[primary, secondary]) as mock_rec:
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, FallbackRecognizer)
+        self.assertEqual(mock_rec.call_args_list[1].args, ("local",))
+
 
 class HealthzEndpointTests(unittest.TestCase):
     def setUp(self):

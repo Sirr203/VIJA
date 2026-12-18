@@ -10,6 +10,9 @@ def _recognizer(provider: str, max_wait: float | None = None) -> SpeechRecognize
     if provider == "gemini":
         from app.services.gemini import GeminiRecognizer
         return GeminiRecognizer(max_wait=max_wait)
+    if provider == "local":
+        from app.services.local import LocalRecognizer
+        return LocalRecognizer()
     raise ValueError(f"Invalid ASR_PROVIDER: {provider}")
 
 
@@ -20,6 +23,9 @@ def _translator(provider: str, max_wait: float | None = None, tone: str | None =
     if provider == "gemini":
         from app.services.gemini import GeminiTranslator
         return GeminiTranslator(max_wait=max_wait, tone=tone)
+    if provider == "local":
+        from app.services.local import LocalTranslator
+        return LocalTranslator(tone=tone)
     raise ValueError(f"Invalid MT_PROVIDER: {provider}")
 
 
@@ -27,11 +33,11 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
     """Select service providers via environment variables. Lazy import allows testing without SDKs.
 
     MODE          two_step (default) | one_step (Gemini only)
-    ASR_PROVIDER  groq (default) | gemini
-    ASR_FALLBACK  none (default) | groq | gemini  -- fallback when primary ASR fails or queues too long
+    ASR_PROVIDER  groq (default) | gemini | local
+    ASR_FALLBACK  none (default) | groq | gemini | local  -- fallback when primary ASR fails or queues too long
     ASR_MAX_WAIT  maximum seconds to wait on ASR rate limit before falling back
-    MT_PROVIDER   groq (default) | gemini
-    MT_FALLBACK   none (default) | groq | gemini  -- fallback when primary translator fails or queues too long
+    MT_PROVIDER   groq (default) | gemini | local
+    MT_FALLBACK   none (default) | groq | gemini | local  -- fallback when primary translator fails or queues too long
     MT_MAX_WAIT   maximum seconds to wait on rate limit before falling back
     TONE          auto (default) | polite | casual
     """

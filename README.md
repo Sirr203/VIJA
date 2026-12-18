@@ -24,6 +24,7 @@ flowchart LR
    pip install -r requirements.txt
    ```
    *(To use Gemini as an alternate provider, also install: `pip install -r requirements-gemini.txt`)*
+   *(To use optional local CPU providers, also install: `pip install -r requirements-local.txt` — see [Local CPU providers](#local-cpu-providers-optional))*
 
 2. **Configure environment:**
    Copy `.env.example` to `.env` and fill in your `GROQ_API_KEY` (available for free at [console.groq.com](https://console.groq.com)):
@@ -84,13 +85,19 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `GROQ_ASR_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for ASR (`/audio/transcriptions`) |
 | `GROQ_MT_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for MT (`/chat/completions`) |
 | `GEMINI_API_KEY` | *(Optional)* | Google Gemini API key (optional when using Gemini provider) |
-| `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini`) |
-| `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini`) |
+| `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini` / `local`) |
+| `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini` / `local`) |
 | `ASR_MAX_WAIT` | `3` | Maximum seconds to wait on ASR rate limit before falling back (when `ASR_FALLBACK` is enabled) |
-| `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini`) |
+| `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini` / `local`) |
 | `GROQ_MT_MODEL` | `openai/gpt-oss-120b` | Translation model on Groq |
 | `GROQ_ASR_MODEL` | `whisper-large-v3` | Speech recognition model on Groq |
-| `MT_FALLBACK` | `none` | Fallback translator if primary service fails or times out (`none` / `groq` / `gemini`) |
+| `MT_FALLBACK` | `none` | Fallback translator if primary service fails or times out (`none` / `groq` / `gemini` / `local`) |
+| `LOCAL_ASR_MODEL` | `small` | faster-whisper model name/path for `ASR_PROVIDER=local` |
+| `LOCAL_ASR_COMPUTE_TYPE` | `int8` | faster-whisper compute type (CPU) |
+| `LOCAL_ASR_VAD_FILTER` | `1` | Enable Silero VAD filtering in faster-whisper |
+| `LOCAL_MT_MODEL` | `models/nllb-200-distilled-600M-ct2-int8` | Path to pre-converted NLLB-200 distilled 600M CTranslate2 int8 model |
+| `LOCAL_MT_COMPUTE_TYPE` | `int8` | CTranslate2 compute type (CPU) |
+| `LOCAL_MT_BEAM_SIZE` | `2` | Beam size for local NLLB translation |
 | `TONE` | `auto` | Translation tone: `auto` (preserves original nuance), `polite` (polite style, です/ます), `casual` (informal style) |
 | `ACCESS_PASSWORD` | *(Empty)* | Room & lobby API access password (mandatory when `REQUIRE_PASSWORD=1` or on Render) |
 | `REQUIRE_PASSWORD` | `0` (`1` in Docker) | Refuse server startup if `ACCESS_PASSWORD` is empty |
@@ -116,6 +123,26 @@ GROQ_MT_MODEL=openai/gpt-oss-120b
 ```
 
 > **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified / chưa kiểm chứng**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
+
+### Local CPU providers (optional)
+
+Local providers are **optional** and are not installed by default or in the Docker image. Install them with `pip install -r requirements-local.txt`. Both run on CPU with int8 weights and target a ~8 GB RAM machine without GPU (combined model weights ~1.1 GB on disk).
+
+**Local ASR (`ASR_PROVIDER=local`)** — `faster-whisper`:
+- Default model: `small` (`LOCAL_ASR_MODEL`), `device=cpu`, `compute_type=int8`, `vad_filter` enabled (`LOCAL_ASR_VAD_FILTER=1`).
+- The model is loaded lazily once per model name and reused; transcription is serialized with a thread lock because the pipeline calls `interpret` via `asyncio.to_thread`.
+- `language` (ISO code like `vi`/`ja`), `vad_filter`, and `compute_type` are the documented `faster-whisper`/CTranslate2 parameters (verified with `faster-whisper 1.2.1`, `av 18.1.1`, `ctranslate2 4.9.4`). Segment filtering reuses the same `no_speech_prob`/`avg_logprob`/`compression_ratio` thresholds as `clean_transcript`.
+- Per-language model override is supported via `LOCAL_ASR_MODEL_VI` / `LOCAL_ASR_MODEL_JA`; no specific fine-tuned Vietnamese/Japanese model has been verified yet, so no model path/conversion recipe is documented here.
+- Note: `requirements-local.txt` pins `av>=11,<19` because faster-whisper 1.2.1 calls `av.open(..., metadata_errors="ignore")`, which fails with PyAV 19.
+
+**Local MT (`MT_PROVIDER=local`)** — NLLB-200 distilled 600M via CTranslate2 int8:
+- Language codes used: `vie_Latn` (Vietnamese) and `jpn_Jpan` (Japanese).
+- Pre-converted model used and tested: <https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8> (revision `302d78f00e6fdb50a1064059df7c392b735e9d05`, `model.bin` ≈ 622.6 MB, license `cc-by-nc-4.0`). Download command that was run:
+  ```bash
+  python -c "from huggingface_hub import snapshot_download; snapshot_download('JustFrederik/nllb-200-distilled-600M-ct2-int8', local_dir='models/nllb-200-distilled-600M-ct2-int8')"
+  ```
+- **Limitation:** NLLB-200 is not an LLM and does **not** understand `tone` or conversation `context`. Vija accepts both parameters for interface compatibility but intentionally ignores them for `MT_PROVIDER=local`; only `polite`/`casual`/`auto` prompts and prior-sentence context apply to Groq/Gemini. Translation quality/latency is measured in the Benchmark section; do not assume parity with Groq.
+- Missing optional libraries raise a clear `ImportError` mentioning `requirements-local.txt`; importing `app.services.factory` or other modules does not crash when local dependencies are absent.
 
 ---
 
