@@ -55,8 +55,7 @@ class EvalDatasetTests(unittest.TestCase):
         self.assertEqual(dataset["status"], "draft_unverified")
         self.assertIn("draft", dataset["warning"].lower())
         self.assertIn("not ground truth", dataset["warning"].lower())
-        self.assertIn("chưa", dataset["warning_vi"].lower())
-        self.assertIn("ground truth", dataset["warning_vi"].lower())
+        self.assertNotIn("warning_vi", dataset)
         self.assertEqual(dataset["count"], 50)
         self.assertEqual(len(dataset["pairs"]), 50)
 
@@ -258,7 +257,6 @@ class ReportAndCliTests(unittest.TestCase):
                 "path": str(DEFAULT_DATA_PATH),
                 "status": dataset["status"],
                 "warning": dataset["warning"],
-                "warning_vi": dataset["warning_vi"],
                 "total_pairs": 50,
                 "used_pairs": 2,
             },
@@ -308,7 +306,8 @@ class ReportAndCliTests(unittest.TestCase):
         text = format_report(report)
         self.assertIn(DRAFT_WARNING, text)
         self.assertIn("draft_unverified", text)
-        self.assertIn(report["dataset"]["warning_vi"], text)
+        self.assertIn(report["dataset"]["warning"], text)
+        self.assertNotIn("warning_vi", text)
         self.assertIn("local", text)
         self.assertIn("33.33", text)
         self.assertIn("125.0", text)

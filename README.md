@@ -92,6 +92,7 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini` / `local`) |
 | `GROQ_MT_MODEL` | `openai/gpt-oss-120b` | Translation model on Groq |
 | `GROQ_ASR_MODEL` | `whisper-large-v3` | Speech recognition model on Groq |
+| `GROQ_ASR_RPM` | `20` | Process-wide ASR admission cap (requests/minute) shared by all peers/rooms when `ASR_PROVIDER=groq`; excess requests use `ASR_FALLBACK` if configured, otherwise fail fast with `api_rate_limit` |
 | `MT_FALLBACK` | `none` | Fallback translator if primary service fails or times out (`none` / `groq` / `gemini` / `local`) |
 | `LOCAL_ASR_MODEL` | `small` | faster-whisper model name/path for `ASR_PROVIDER=local` |
 | `LOCAL_ASR_COMPUTE_TYPE` | `int8` | faster-whisper compute type (CPU) |
@@ -123,7 +124,7 @@ GROQ_ASR_MODEL=whisper-large-v3
 GROQ_MT_MODEL=openai/gpt-oss-120b
 ```
 
-> **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified / chưa kiểm chứng**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
+> **Note:** Only the URL/key wiring is verified in this repository (with `httpx.MockTransport`). Compatibility with any specific local server implementation (e.g. llama.cpp server, whisper.cpp server, vLLM, LocalAI, Speaches, etc.) is **unverified**: the server must implement the exact OpenAI-compatible paths above. `bench.py`/`bench_mt.py` will use these URLs automatically through the same client.
 
 ### Local CPU providers (optional)
 
@@ -172,25 +173,26 @@ python bench_mt.py --provider local --json-out C:\Users\ACER\AppData\Local\Temp\
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | local — NLLB-200 distilled 600M, CTranslate2 int8, CPU | vi → ja | 50/50 | 36.81 | 566.0 / 723.6 ms | 999.0 MB / +978.2 MB | 7.6 s model warmup excluded from per-request timing |
 | local — same model/process | ja → vi | 50/50 | 53.49 | 676.6 / 824.8 ms | 999.0 MB / +978.2 MB | 50 requests |
-| Groq — `openai/gpt-oss-120b` | vi → ja / ja → vi | 0/1 | n/a | n/a | 39.6 MB (error path only) | **not measured live:** HTTP 401 `expired_api_key` |
+| Groq — `openai/gpt-oss-120b` | vi → ja | 1/1 (spot check) | n/a | 667.2 ms / n/a (single request) | not measured | Live key valid; only one translation request was run, not the 50-pair benchmark |
 
-Groq live comparison was attempted with `python bench_mt.py --provider groq --limit 1 --pace-groq 0 --max-consecutive-errors 1`, which failed on the first request with `HTTP 401 ... "code":"expired_api_key"` (the key in the local `.env` is expired). No fresh Groq chrF/latency/RAM measurements were produced on this machine; replace the key and rerun `python bench_mt.py --providers groq,local` to obtain them.
+On 2026-12-26 the refreshed local Groq key returned HTTP 200 from `GET /openai/v1/models`, and a single live `GroqTranslator` call succeeded (667.2 ms; see the live spot check below). The full `bench_mt.py --provider groq` 50-pair run was not executed, so no Groq chrF score or benchmark distribution exists yet.
 
 *Limitations:*
 - `data/mt_eval.json` is a draft and has not been validated by native speakers; chrF is computed only against those draft references (n = 50 text pairs, not audio clips).
 - Local latency and RSS are single-run measurements and vary slightly between runs on the same machine (an earlier run on this machine measured vi → ja 574.2 / 744.7 ms and ja → vi 669.1 / 881.4 ms median / p90).
 - NLLB-200 is not an LLM and ignores `tone` and conversation `context` (see [Local CPU providers](#local-cpu-providers-optional)).
-- Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the historical Groq audio-clip latency table below.
+- Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the single-request Groq spot check below.
 
-### Two-Way Voice Latency (historical Groq run)
-Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translation (`openai/gpt-oss-120b` per `GROQ_MT_MODEL`). These values are from an earlier run and were **not re-measured** on the current machine:
+### Live Groq spot check (2026-12-26)
 
-| Direction | ASR (median / p90) | MT (median / p90) | End-to-End (median / p90) | Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| **Vietnamese → Japanese** | 406 / 503 ms | 661 / 845 ms | 1.1 / 1.4 s | n = 20 clips |
-| **Japanese → Vietnamese** | 350 / 384 ms | 541 / 769 ms | 0.9 / 1.1 s | n = 20 clips |
+A single live ASR request and a single live MT request were run on this machine with the refreshed Groq key (`GET /openai/v1/models` → HTTP 200). These are one-shot spot checks (`n = 1`), not a latency distribution or accuracy benchmark.
 
-*(Note: Evaluated on n = 20 clips per direction cut from public videos and tested manually. Several Japanese audio clips are very short, resulting in lower transcription and translation times).*
+| Stage | Model | Input | Live latency | Observed result |
+| :--- | :--- | :--- | :---: | :--- |
+| ASR | `whisper-large-v3` | 0.6 s synthetic 440 Hz tone WAV generated by the helper in `tests/test_tone_ws.py` (not human speech) | 437.0 ms | HTTP 200; transcript `"Hãy subscribe cho kênh Ghiền Mì Gõ..."` is a known Whisper hallucination on non-speech audio, not valid recognition accuracy |
+| MT (vi → ja) | `openai/gpt-oss-120b` | `"Xin chào, hôm nay thời tiết đẹp quá."` | 667.2 ms | `"こんにちは、今日は天気が…ですか？"` (output recorded verbatim) |
+
+The earlier n = 20 historical Groq latency table (ASR/MT/end-to-end medians and p90s) is superseded by this live spot check because it could not be re-measured here: the original audio clips are not tracked in this repository. The WER/CER table below remains explicitly historical.
 
 ### Recognition Accuracy (WER / CER — historical Groq run)
 
@@ -219,5 +221,5 @@ Measured via `bench.py` using Whisper ASR (`whisper-large-v3`) and LLM translati
 - **Hands-Free Mode:** Integrated AudioWorklet + VAD automatically segments utterances after ~0.8 s of silence. Using headphones is strongly recommended to prevent microphone acoustic feedback from device speakers.
 - **No Text Streaming:** Translated text is delivered in full once LLM generation finishes; token-by-token streaming is currently not supported.
 - **No Chunked Audio Streaming:** Voice segments are transmitted upon utterance completion rather than streamed incrementally.
-- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests. `AUDIO_PER_MIN=15` is a per-peer limit while `GROQ_ASR_RPM=20` is shared by the whole server, so a 2-peer room can offer 30 ASR requests/minute. Enable `ASR_FALLBACK` + `ASR_MAX_WAIT` to fail over instead of queueing for up to 60 s. TODO (not implemented): derive a server-wide ASR budget from `GROQ_ASR_RPM` via a shared token bucket; a simple `RPM / 2` per-peer default would still oversubscribe when multiple rooms are active.
+- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests. `AUDIO_PER_MIN=15` remains a per-peer anti-spam limit. `GROQ_ASR_RPM=20` is also enforced process-wide by a shared `RateLimiter` in `app/main.py` acquired before `interpreter.interpret()`: a 2-peer room can still each submit up to 15 segments/minute, but only 20 ASR requests/minute collectively reach the primary Groq path. Excess requests are routed to the configured `ASR_FALLBACK` (if available) or rejected immediately with `api_rate_limit` instead of queueing up to 60 s. `ASR_MAX_WAIT` and the fallback inside `GroqRecognizer` still handle provider-side `WaitTooLong`/429 errors. The shared bucket is per process/uvicorn worker, so multi-worker deployments need external coordination.
 - **iOS Safari Support:** Requires further testing regarding MediaStream AudioContext permission constraints in newer iOS Safari versions.

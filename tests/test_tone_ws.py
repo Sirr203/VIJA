@@ -1,3 +1,4 @@
+import contextlib
 import io
 import math
 import os
@@ -43,8 +44,18 @@ class HelloToneWebSocketTests(unittest.TestCase):
         self.rooms = RoomManager(max_rooms=20, idle_ttl_s=300.0)
         self.auth_failures = SlidingWindow(limit=5, period=600.0)
         self.audio_rate = SlidingWindow(limit=100, period=60.0)
-        self.client = TestClient(main_mod.app)
+        # Enter the TestClient context so every websocket session shares one
+        # event loop (as in production); otherwise cross-peer broadcasts can
+        # race between separate portal loops.
+        self._exit_stack = contextlib.ExitStack()
+        # Keep the process-wide ASR limiter out of these WS behavior tests so
+        # repeated/in-order runs cannot exhaust its budget.
+        self._exit_stack.enter_context(patch.object(main_mod, "asr_global_rate", None))
+        self.client = self._exit_stack.enter_context(TestClient(main_mod.app))
         self.wav = make_loud_wav()
+
+    def tearDown(self):
+        self._exit_stack.close()
 
     def _run_with_hello(self, hello_extra):
         interp = RecordingInterp()
@@ -56,11 +67,13 @@ class HelloToneWebSocketTests(unittest.TestCase):
             code = self.client.post("/api/rooms").json()["code"]
             with self.client.websocket_connect(f"/ws?room={code}&lang=vi") as ws_vi, \
                  self.client.websocket_connect(f"/ws?room={code}&lang=ja") as ws_ja:
+                # Finish peer 1's handshake before peer 2 joins so presence
+                # broadcasts from the two connections cannot interleave.
                 ws_vi.send_json({"type": "hello", "clientId": "c1", **hello_extra})
+                self.assertEqual(ws_vi.receive_json()["count"], 1)
                 ws_ja.send_json({"type": "hello", "clientId": "c2"})
-                ws_vi.receive_json()  # presence count=1
-                ws_vi.receive_json()  # presence count=2
-                ws_ja.receive_json()  # presence count=2
+                self.assertEqual(ws_vi.receive_json()["count"], 2)
+                self.assertEqual(ws_ja.receive_json()["count"], 2)
 
                 ws_vi.send_bytes(self.wav)
                 self.assertEqual(ws_vi.receive_json()["code"], "processing")

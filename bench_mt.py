@@ -525,7 +525,6 @@ def run_benchmark(args) -> dict:
             "path": str(args.data),
             "status": dataset.get("status", ""),
             "warning": dataset.get("warning", ""),
-            "warning_vi": dataset.get("warning_vi", ""),
             "total_pairs": total_pairs,
             "used_pairs": used_pairs,
         },
@@ -555,9 +554,7 @@ def format_report(report: dict) -> str:
         lines.append("NOTE: dataset is not marked draft_unverified; check reference provenance.")
     lines.append(DRAFT_WARNING)
     if ds.get("warning"):
-        lines.append(f"  EN: {ds['warning']}")
-    if ds.get("warning_vi"):
-        lines.append(f"  VI: {ds['warning_vi']}")
+        lines.append(f"  {ds['warning']}")
 
     machine = report.get("machine", {})
     lines.append("")

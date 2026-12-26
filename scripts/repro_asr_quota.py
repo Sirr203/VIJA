@@ -1,15 +1,25 @@
-"""Reproduce shared Groq ASR quota contention with 2 peers (deterministic virtual clock).
+"""Reproduce shared Groq ASR quota contention with 2 peers (virtual clock).
 
-Scenario: 2 peers each send 15 utterances/minute (AUDIO_PER_MIN=15, 4s apart),
-sharing one GroqRecognizer whose limiter allows GROQ_ASR_RPM=20 requests/minute.
+Scenario: 2 peers each send 15 utterances/minute (per-peer AUDIO_PER_MIN=15,
+4s apart), sharing a GROQ_ASR_RPM=20 quota.
+
+Modes:
+  * --global-bucket (default): one process-wide RateLimiter(20, 60s) gates
+    every peer before the primary recognizer. Excess requests either wait for
+    the window to roll (no fallback) or fall back after max_wait (fallback on).
+  * --no-global-bucket: no shared app-level bucket; each peer has its own
+    per-peer GroqRecognizer limiter (15 <= 20), so all 30 requests hit the
+    primary provider.
+
+This is a deterministic virtual-clock simulation with a fake HTTP client that
+returns instantly and a fake fallback recognizer whose configured latency is
+simulated by advancing the virtual clock. It is NOT a real network/model
+latency measurement.
 
 Usage:
     python scripts/repro_asr_quota.py
-    python scripts/repro_asr_quota.py --fallback --max-wait 3
-
-The script uses the real GroqRecognizer/RateLimiter/FallbackRecognizer classes
-with a fake HTTP client that returns immediately. The virtual clock advances
-only when all simulated peers are waiting, so the run is fast and deterministic.
+    python scripts/repro_asr_quota.py --fallback --max-wait 3 --fallback-latency-ms 1500
+    python scripts/repro_asr_quota.py --no-global-bucket --fallback --fallback-latency-ms 1500
 """
 import argparse
 import json
@@ -21,31 +31,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.services.base import SpeechRecognizer
+from app.services.fallback import FallbackRecognizer
 from app.services.groq import GroqRecognizer
-from app.services.limits import RateLimiter
+from app.services.limits import RateLimiter, WaitTooLong
 
 
 class FakeHTTP:
     def __init__(self):
         self.calls = 0
+        self._lock = threading.Lock()
 
     def post(self, path, **kwargs):
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
         return {"text": "xin chào", "segments": []}
-
-
-class FakeFastRecognizer(SpeechRecognizer):
-    """Simulates a fallback ASR with no shared quota bottleneck."""
-
-    def __init__(self, delay_s: float = 0.0):
-        self.delay_s = delay_s
-        self.calls = 0
-
-    def transcribe(self, audio: bytes, mime: str, language: str) -> str:
-        self.calls += 1
-        if self.delay_s:
-            threading.Event().wait(self.delay_s)
-        return "xin chào"
 
 
 class VirtualClock:
@@ -94,6 +93,23 @@ class VirtualClock:
             self.cond.notify_all()
 
 
+class FakeFastRecognizer(SpeechRecognizer):
+    """Simulated fallback ASR; its delay advances the virtual clock."""
+
+    def __init__(self, clock: VirtualClock, delay_s: float = 0.0):
+        self.clock = clock
+        self.delay_s = delay_s
+        self.calls = 0
+        self._lock = threading.Lock()
+
+    def transcribe(self, audio: bytes, mime: str, language: str) -> str:
+        with self._lock:
+            self.calls += 1
+        if self.delay_s:
+            self.clock.sleep(self.delay_s)
+        return "xin chào"
+
+
 def percentile(values: list[float], p: float) -> float:
     if not values:
         return 0.0
@@ -111,26 +127,45 @@ def run_simulation(
     rpm: int = 20,
     use_fallback: bool = False,
     max_wait: float | None = 3.0,
-    fallback_latency_ms: float = 0.0,
+    fallback_latency_ms: float = 1500.0,
+    use_global_bucket: bool = True,
 ) -> dict:
     clock = VirtualClock(workers=peers)
     fake_http = FakeHTTP()
     effective_max_wait = max_wait if use_fallback else None
-    primary = GroqRecognizer(
-        http=fake_http, model="whisper-large-v3", rpm=rpm, max_wait=effective_max_wait
-    )
-    primary._limiter = RateLimiter(rpm, period=60.0, clock=clock.clock, sleep=clock.sleep)
+    secondary = FakeFastRecognizer(clock, delay_s=fallback_latency_ms / 1000.0)
 
-    secondary = FakeFastRecognizer(delay_s=fallback_latency_ms / 1000.0)
-    if use_fallback:
-        from app.services.fallback import FallbackRecognizer
-
-        recognizer = FallbackRecognizer(primary, secondary)
+    global_limiter = None
+    peer_recognizers = None
+    if use_global_bucket:
+        # One shared bucket for every peer, replacing the provider limiter as
+        # the source of truth in this simulation.
+        global_limiter = RateLimiter(rpm, period=60.0, clock=clock.clock, sleep=clock.sleep)
+        primary = GroqRecognizer(
+            http=fake_http, model="whisper-large-v3", rpm=10**9, max_wait=None
+        )
+        primary._limiter = RateLimiter(
+            10**9, period=60.0, clock=clock.clock, sleep=clock.sleep
+        )
     else:
-        recognizer = primary
+        # No global bucket: each peer has its own per-peer recognizer limiter.
+        primary = None
+        peer_recognizers = []
+        for _ in range(peers):
+            recognizer = GroqRecognizer(
+                http=fake_http, model="whisper-large-v3", rpm=rpm, max_wait=effective_max_wait
+            )
+            recognizer._limiter = RateLimiter(
+                rpm, period=60.0, clock=clock.clock, sleep=clock.sleep
+            )
+            if use_fallback:
+                recognizer = FallbackRecognizer(recognizer, secondary)
+            peer_recognizers.append(recognizer)
 
     results: list[dict] = []
     lock = threading.Lock()
+    global_rejections = [0]
+    rejection_lock = threading.Lock()
 
     def peer_worker(peer_idx: int) -> None:
         try:
@@ -139,7 +174,19 @@ def run_simulation(
                 t0 = clock.clock()
                 err = ""
                 try:
-                    recognizer.transcribe(b"RIFF", "audio/wav", "Vietnamese")
+                    if global_limiter is not None:
+                        try:
+                            global_limiter.acquire(effective_max_wait)
+                        except WaitTooLong:
+                            with rejection_lock:
+                                global_rejections[0] += 1
+                            if not use_fallback:
+                                raise
+                            secondary.transcribe(b"RIFF", "audio/wav", "Vietnamese")
+                        else:
+                            primary.transcribe(b"RIFF", "audio/wav", "Vietnamese")
+                    else:
+                        peer_recognizers[peer_idx].transcribe(b"RIFF", "audio/wav", "Vietnamese")
                 except Exception as exc:  # pragma: no cover - diagnostic only
                     err = f"{type(exc).__name__}: {exc}"
                 t1 = clock.clock()
@@ -165,6 +212,8 @@ def run_simulation(
 
     latencies = [r["latency_ms"] for r in results]
     waited = [r["latency_ms"] for r in results if r["latency_ms"] > 1.0]
+    total = len(results)
+    fallback_calls = secondary.calls
     return {
         "config": {
             "peers": peers,
@@ -174,10 +223,13 @@ def run_simulation(
             "use_fallback": use_fallback,
             "max_wait": effective_max_wait,
             "fallback_latency_ms": fallback_latency_ms,
+            "use_global_bucket": use_global_bucket,
         },
-        "total_requests": len(results),
+        "total_requests": total,
         "primary_calls": fake_http.calls,
-        "fallback_calls": secondary.calls,
+        "fallback_calls": fallback_calls,
+        "fallback_rate_pct": round(fallback_calls / total * 100.0, 2) if total else 0.0,
+        "global_bucket_rejections": global_rejections[0],
         "waited_requests": len(waited),
         "latency_ms": {
             "median": round(statistics.median(latencies), 1),
@@ -190,7 +242,7 @@ def run_simulation(
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--peers", type=int, default=2)
     ap.add_argument("--per-peer", type=int, default=15)
@@ -198,9 +250,21 @@ def main() -> None:
     ap.add_argument("--rpm", type=int, default=20)
     ap.add_argument("--fallback", action="store_true")
     ap.add_argument("--max-wait", type=float, default=3.0)
-    ap.add_argument("--fallback-latency-ms", type=float, default=0.0)
+    ap.add_argument("--fallback-latency-ms", type=float, default=1500.0)
+    bucket_group = ap.add_mutually_exclusive_group()
+    bucket_group.add_argument(
+        "--global-bucket", dest="use_global_bucket", action="store_true",
+        help="enable the shared process-wide ASR bucket (default)",
+    )
+    bucket_group.add_argument(
+        "--no-global-bucket", dest="use_global_bucket", action="store_false",
+        help="disable the shared bucket (per-peer limiters only)",
+    )
+    ap.set_defaults(use_global_bucket=True)
     ap.add_argument("--json", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if args.fallback_latency_ms <= 0:
+        ap.error("--fallback-latency-ms must be > 0 (e.g. 1500)")
 
     out = run_simulation(
         peers=args.peers,
@@ -210,17 +274,26 @@ def main() -> None:
         use_fallback=args.fallback,
         max_wait=args.max_wait,
         fallback_latency_ms=args.fallback_latency_ms,
+        use_global_bucket=args.use_global_bucket,
     )
     out.pop("samples", None)
     if args.json:
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return
     cfg = out["config"]
-    print("ASR quota contention simulation")
+    print("ASR quota contention simulation (virtual clock; NOT real network/model latency)")
     print(f"  peers={cfg['peers']} x {cfg['per_peer']} req ({cfg['interval_s']}s apart), shared RPM={cfg['rpm']}")
-    print(f"  fallback={'ON' if cfg['use_fallback'] else 'OFF'} max_wait={cfg['max_wait']}")
-    print(f"  total={out['total_requests']} waited(>1ms)={out['waited_requests']} "
-          f"primary={out['primary_calls']} fallback={out['fallback_calls']}")
+    print(
+        f"  global_bucket={'ON' if cfg['use_global_bucket'] else 'OFF'} "
+        f"fallback={'ON' if cfg['use_fallback'] else 'OFF'} max_wait={cfg['max_wait']} "
+        f"fallback_latency_ms={cfg['fallback_latency_ms']}"
+    )
+    print(
+        f"  total={out['total_requests']} primary={out['primary_calls']} "
+        f"fallback={out['fallback_calls']} fallback_rate={out['fallback_rate_pct']:.2f}% "
+        f"global_bucket_rejections={out['global_bucket_rejections']} "
+        f"waited(>1ms)={out['waited_requests']}"
+    )
     print(f"  latency ms: median={out['latency_ms']['median']} "
           f"p90={out['latency_ms']['p90']} max={out['latency_ms']['max']} mean={out['latency_ms']['mean']}")
     if out["errors"]:

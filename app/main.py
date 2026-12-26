@@ -23,7 +23,7 @@ from app.security import (
     read_hello,
 )
 from app.services.factory import build_interpreter
-from app.services.limits import WaitTooLong
+from app.services.limits import RateLimiter, WaitTooLong
 from app.services.prompts import normalize_tone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,10 +35,12 @@ MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MIN_SPEECH_S = float(os.getenv("MIN_SPEECH_S", "0.4"))
 MIN_SPEECH_DBFS = float(os.getenv("MIN_SPEECH_DBFS", "-48"))
 MAX_AUDIO_S = float(os.getenv("MAX_AUDIO_S", "30"))
-# TODO: AUDIO_PER_MIN is per-peer while GROQ_ASR_RPM is shared server-wide.
-# Preferred follow-up: a global token bucket per ASR provider derived from GROQ_ASR_RPM,
-# rather than statically lowering the per-peer default (multi-room load would still oversubscribe).
+# AUDIO_PER_MIN is a per-peer anti-spam limit. GROQ_ASR_RPM is a separate
+# process-wide admission cap shared by every peer/room before ASR is invoked,
+# so multiple peers cannot collectively queue more than GROQ_ASR_RPM ASR
+# requests per minute into the Groq client.
 AUDIO_PER_MIN = int(os.getenv("AUDIO_PER_MIN", "15"))
+GROQ_ASR_RPM = int(os.getenv("GROQ_ASR_RPM", "20"))
 AUTH_MAX_FAILS = int(os.getenv("AUTH_MAX_FAILS", "5"))
 AUTH_FAIL_WINDOW_S = float(os.getenv("AUTH_FAIL_WINDOW_S", "600"))
 MAX_ROOMS = int(os.getenv("MAX_ROOMS", "20"))
@@ -55,6 +57,13 @@ except Exception as exc:
 _interp_lock = asyncio.Lock()
 auth_failures = SlidingWindow(limit=AUTH_MAX_FAILS, period=AUTH_FAIL_WINDOW_S)
 audio_rate = SlidingWindow(limit=AUDIO_PER_MIN, period=60.0)
+# Shared across all peers and rooms in this process; enforces the provider-wide
+# Groq ASR RPM budget before a request reaches the interpreter/GroqRecognizer.
+asr_global_rate = (
+    RateLimiter(max_calls=GROQ_ASR_RPM, period=60.0)
+    if os.getenv("ASR_PROVIDER", "groq").lower() == "groq"
+    else None
+)
 
 
 def _access_password() -> str:
@@ -67,6 +76,17 @@ def _trust_proxy() -> bool:
 
 def _require_password() -> bool:
     return os.getenv("REQUIRE_PASSWORD", "0") == "1" or bool(os.getenv("RENDER"))
+
+
+def _fallback_only_interpreter(interp):
+    """Build a TwoStepInterpreter using only the configured ASR fallback."""
+    recognizer = getattr(interp, "recognizer", None)
+    secondary = getattr(recognizer, "secondary", None)
+    translator = getattr(interp, "translator", None)
+    if secondary is None or translator is None:
+        return None
+    from app.services.pipeline import TwoStepInterpreter
+    return TwoStepInterpreter(secondary, translator, tone=getattr(interp, "tone", None))
 
 
 @asynccontextmanager
@@ -255,8 +275,23 @@ async def handle_audio(room: Room, peer: Peer, audio: bytes) -> None:
             async with _interp_lock:
                 if interpreter is None:
                     interpreter = build_interpreter()
+        target = interpreter
+        if asr_global_rate is not None:
+            try:
+                # Fail fast when the process-wide ASR budget is exhausted;
+                # route to the configured ASR fallback when one exists.
+                await asyncio.to_thread(asr_global_rate.acquire, 0.0)
+            except WaitTooLong:
+                fallback_interp = _fallback_only_interpreter(interpreter)
+                if fallback_interp is None:
+                    raise
+                target = fallback_interp
+                log.warning(
+                    "Global ASR rate limit reached (GROQ_ASR_RPM=%d); using fallback ASR",
+                    GROQ_ASR_RPM,
+                )
         result = await asyncio.to_thread(
-            interpreter.interpret, audio, "audio/wav",
+            target.interpret, audio, "audio/wav",
             LANG_NAMES[peer.lang], LANG_NAMES[other.lang], room.context(),
             tone=peer.tone,
         )

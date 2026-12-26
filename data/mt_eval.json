@@ -1,7 +1,6 @@
 {
   "status": "draft_unverified",
   "warning": "DRAFT ONLY — AI-drafted Vietnamese-Japanese pairs, NOT reviewed by a native speaker and NOT ground truth. Use only for rough relative comparisons; do not cite chrF as a quality verdict until a native speaker (or the repo owner) reviews/edits these references.",
-  "warning_vi": "Đây là bản nháp (AI soạn), CHƯA được người bản ngữ duyệt và KHÔNG phải ground truth. Chỉ nên dùng để tham khảo tương đối.",
   "count": 50,
   "pairs": [
     {"id": "daily_01", "category": "daily", "vi": "Xin chào, bạn khỏe không?", "ja": "こんにちは、お元気ですか？"},
