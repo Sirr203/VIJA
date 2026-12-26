@@ -1,3 +1,4 @@
+import contextlib
 import io
 import math
 import os
@@ -37,7 +38,17 @@ class LobbyAndRoomApiTests(unittest.TestCase):
         self.rooms = RoomManager(max_rooms=20, idle_ttl_s=300.0, clock=lambda: self.now[0])
         self.auth_failures = SlidingWindow(limit=main_mod.AUTH_MAX_FAILS, period=600.0, clock=lambda: self.now[0])
         self.audio_rate = SlidingWindow(limit=15, period=60.0, clock=lambda: self.now[0])
-        self.client = TestClient(main_mod.app)
+        # Enter the TestClient context so every websocket session shares one
+        # event loop (as in production); otherwise cross-peer broadcasts can
+        # race between separate portal loops.
+        self._exit_stack = contextlib.ExitStack()
+        # Keep the process-wide ASR limiter out of these WS behavior tests so
+        # repeated/in-order runs cannot exhaust its budget.
+        self._exit_stack.enter_context(patch.object(main_mod, "asr_global_rate", None))
+        self.client = self._exit_stack.enter_context(TestClient(main_mod.app))
+
+    def tearDown(self):
+        self._exit_stack.close()
 
     def test_health_requires_no_password(self):
         with patch.dict(os.environ, {"ACCESS_PASSWORD": "secret"}):
@@ -193,11 +204,13 @@ class LobbyAndRoomApiTests(unittest.TestCase):
             code = self.client.post("/api/rooms", headers={"X-Access-Password": "pw"}).json()["code"]
             with self.client.websocket_connect(f"/ws?room={code}&lang=vi") as ws_vi, \
                  self.client.websocket_connect(f"/ws?room={code}&lang=ja") as ws_ja:
+                # Finish peer 1's handshake before peer 2 joins so presence
+                # broadcasts from the two connections cannot interleave.
                 ws_vi.send_json({"type": "hello", "token": "pw", "clientId": "c1"})
+                self.assertEqual(ws_vi.receive_json()["count"], 1)
                 ws_ja.send_json({"type": "hello", "token": "pw", "clientId": "c2"})
-                ws_vi.receive_json()
-                ws_ja.receive_json()
-                ws_vi.receive_json()
+                self.assertEqual(ws_vi.receive_json()["count"], 2)
+                self.assertEqual(ws_ja.receive_json()["count"], 2)
 
                 oversized = b"\x00" * (main_mod.MAX_AUDIO_BYTES + 1)
                 ws_vi.send_bytes(oversized)
@@ -221,11 +234,13 @@ class LobbyAndRoomApiTests(unittest.TestCase):
             code = self.client.post("/api/rooms", headers={"X-Access-Password": "pw"}).json()["code"]
             with self.client.websocket_connect(f"/ws?room={code}&lang=vi") as ws_vi, \
                  self.client.websocket_connect(f"/ws?room={code}&lang=ja") as ws_ja:
+                # Finish peer 1's handshake before peer 2 joins so presence
+                # broadcasts from the two connections cannot interleave.
                 ws_vi.send_json({"type": "hello", "token": "pw", "clientId": "c1"})
+                self.assertEqual(ws_vi.receive_json()["count"], 1)
                 ws_ja.send_json({"type": "hello", "token": "pw", "clientId": "c2"})
-                ws_vi.receive_json()
-                ws_ja.receive_json()
-                ws_vi.receive_json()
+                self.assertEqual(ws_vi.receive_json()["count"], 2)
+                self.assertEqual(ws_ja.receive_json()["count"], 2)
 
                 with patch.object(main_mod, "interpreter", FakeRateLimitInterp(ApiError(429, "limit", retry_after="4"))):
                     ws_vi.send_bytes(wav)
