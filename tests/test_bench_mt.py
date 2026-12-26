@@ -351,7 +351,9 @@ class ReportAndCliTests(unittest.TestCase):
             tone=None,
         )
         translator = FakeTranslator(outputs={"Xin chào.": "warm", "Xin chào, bạn khỏe không?": "こんにちは"})
-        with patch.object(bench_mt, "build_translator", return_value=translator):
+        # Sacrebleu is benchmark-only; keep this worker test runnable without it.
+        with patch.object(bench_mt, "build_translator", return_value=translator), \
+             patch.object(bench_mt, "corpus_chrf", return_value=50.0):
             payload = run_worker(worker_args)
         self.assertEqual(payload["error"], "")
         self.assertIsNotNone(payload["warmup_s"])
@@ -359,6 +361,7 @@ class ReportAndCliTests(unittest.TestCase):
         self.assertEqual([r["direction"] for r in results], ["vi-ja"])
         self.assertEqual(results[0]["planned"], 1)
         self.assertEqual(results[0]["ok"], 1)
+        self.assertEqual(results[0]["chrf"], 50.0)
         self.assertEqual(translator.calls[0], ("Xin chào.", "Vietnamese", "Japanese"))
         self.assertEqual(len(translator.calls), 2)
 
