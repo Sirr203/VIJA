@@ -92,6 +92,7 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini` / `local`) |
 | `GROQ_MT_MODEL` | `openai/gpt-oss-120b` | Translation model on Groq |
 | `GROQ_ASR_MODEL` | `whisper-large-v3` | Speech recognition model on Groq |
+| `GROQ_ASR_RPM` | `20` | Process-wide ASR admission cap (requests/minute) shared by all peers/rooms when `ASR_PROVIDER=groq`; excess requests use `ASR_FALLBACK` if configured, otherwise fail fast with `api_rate_limit` |
 | `MT_FALLBACK` | `none` | Fallback translator if primary service fails or times out (`none` / `groq` / `gemini` / `local`) |
 | `LOCAL_ASR_MODEL` | `small` | faster-whisper model name/path for `ASR_PROVIDER=local` |
 | `LOCAL_ASR_COMPUTE_TYPE` | `int8` | faster-whisper compute type (CPU) |
@@ -180,7 +181,7 @@ On 2026-12-26 the refreshed local Groq key returned HTTP 200 from `GET /openai/v
 - `data/mt_eval.json` is a draft and has not been validated by native speakers; chrF is computed only against those draft references (n = 50 text pairs, not audio clips).
 - Local latency and RSS are single-run measurements and vary slightly between runs on the same machine (an earlier run on this machine measured vi → ja 574.2 / 744.7 ms and ja → vi 669.1 / 881.4 ms median / p90).
 - NLLB-200 is not an LLM and ignores `tone` and conversation `context` (see [Local CPU providers](#local-cpu-providers-optional)).
-- Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the historical Groq audio-clip latency table below.
+- Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the single-request Groq spot check below.
 
 ### Live Groq spot check (2026-12-26)
 
@@ -220,5 +221,5 @@ The earlier n = 20 historical Groq latency table (ASR/MT/end-to-end medians and 
 - **Hands-Free Mode:** Integrated AudioWorklet + VAD automatically segments utterances after ~0.8 s of silence. Using headphones is strongly recommended to prevent microphone acoustic feedback from device speakers.
 - **No Text Streaming:** Translated text is delivered in full once LLM generation finishes; token-by-token streaming is currently not supported.
 - **No Chunked Audio Streaming:** Voice segments are transmitted upon utterance completion rather than streamed incrementally.
-- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests. `AUDIO_PER_MIN=15` is a per-peer limit while `GROQ_ASR_RPM=20` is shared by the whole server, so a 2-peer room can offer 30 ASR requests/minute. Enable `ASR_FALLBACK` + `ASR_MAX_WAIT` to fail over instead of queueing for up to 60 s. TODO (not implemented): derive a server-wide ASR budget from `GROQ_ASR_RPM` via a shared token bucket; a simple `RPM / 2` per-peer default would still oversubscribe when multiple rooms are active.
+- **Groq Free-Tier Rate Limits:** The Groq free tier enforces RPM limits (20 requests/minute for Whisper); automated benchmarks should use pacing pauses between requests. `AUDIO_PER_MIN=15` remains a per-peer anti-spam limit. `GROQ_ASR_RPM=20` is also enforced process-wide by a shared `RateLimiter` in `app/main.py` acquired before `interpreter.interpret()`: a 2-peer room can still each submit up to 15 segments/minute, but only 20 ASR requests/minute collectively reach the primary Groq path. Excess requests are routed to the configured `ASR_FALLBACK` (if available) or rejected immediately with `api_rate_limit` instead of queueing up to 60 s. `ASR_MAX_WAIT` and the fallback inside `GroqRecognizer` still handle provider-side `WaitTooLong`/429 errors. The shared bucket is per process/uvicorn worker, so multi-worker deployments need external coordination.
 - **iOS Safari Support:** Requires further testing regarding MediaStream AudioContext permission constraints in newer iOS Safari versions.
