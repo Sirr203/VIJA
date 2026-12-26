@@ -247,6 +247,15 @@ class MemoryHelperTests(unittest.TestCase):
         self.assertEqual(machine["cpu_count"], os.cpu_count() or 0)
         self.assertEqual(machine["python"], bench_mt.platform.python_version())
 
+    def test_peak_rss_never_below_current_when_hiwater_lags(self):
+        fake_resource = SimpleNamespace(
+            getrusage=lambda *_args: SimpleNamespace(ru_maxrss=100)
+        )
+        with patch.object(bench_mt.sys, "platform", "linux"), \
+             patch.dict(sys.modules, {"resource": fake_resource}), \
+             patch.object(bench_mt, "get_current_rss_bytes", return_value=200 * 1024):
+            self.assertEqual(bench_mt.get_peak_rss_bytes(), 200 * 1024)
+
 
 class ReportAndCliTests(unittest.TestCase):
     def _sample_report(self):

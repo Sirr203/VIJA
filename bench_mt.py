@@ -291,9 +291,12 @@ def get_peak_rss_bytes() -> int:
     try:
         import resource
         maxrss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        return maxrss * (1 if sys.platform == "darwin" else 1024)
+        peak = maxrss * (1 if sys.platform == "darwin" else 1024)
+        # Linux hiwater_rss can briefly lag the current RSS counter, so the
+        # reported peak must never fall below the current resident size.
+        return max(peak, get_current_rss_bytes())
     except Exception:
-        return 0
+        return get_current_rss_bytes()
 
 
 def get_total_ram_bytes() -> int:
