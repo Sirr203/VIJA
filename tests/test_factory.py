@@ -90,6 +90,23 @@ class FactoryDefaultsTests(unittest.TestCase):
         asr_cls.assert_called_once_with()
         mt_cls.assert_called_once_with(tone="polite")
 
+    def test_tinyasr_provider_is_registered_lazily(self):
+        asr_sentinel = object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "tinyasr",
+            "MT_PROVIDER": "groq",
+            "GROQ_API_KEY": "gsk_test",
+        }, clear=True), \
+             patch("app.services.tinyasr.TinyAsrRecognizer", return_value=asr_sentinel) as asr_cls:
+            interp = build_interpreter()
+        self.assertIs(interp.recognizer, asr_sentinel)
+        asr_cls.assert_called_once_with()
+
+    def test_tinyasr_is_not_default_asr_provider(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test"}, clear=True):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, GroqRecognizer)
+
     def test_local_asr_can_be_asr_fallback(self):
         primary, secondary = object(), object()
         with patch.dict(os.environ, {

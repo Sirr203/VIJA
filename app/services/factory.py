@@ -13,6 +13,9 @@ def _recognizer(provider: str, max_wait: float | None = None) -> SpeechRecognize
     if provider == "local":
         from app.services.local import LocalRecognizer
         return LocalRecognizer()
+    if provider == "tinyasr":
+        from app.services.tinyasr import TinyAsrRecognizer
+        return TinyAsrRecognizer()
     raise ValueError(f"Invalid ASR_PROVIDER: {provider}")
 
 
@@ -33,8 +36,8 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
     """Select service providers via environment variables. Lazy import allows testing without SDKs.
 
     MODE          two_step (default) | one_step (Gemini only)
-    ASR_PROVIDER  groq (default) | gemini | local
-    ASR_FALLBACK  none (default) | groq | gemini | local  -- fallback when primary ASR fails or queues too long
+    ASR_PROVIDER  groq (default) | gemini | local | tinyasr
+    ASR_FALLBACK  none (default) | groq | gemini | local | tinyasr  -- fallback when primary ASR fails or queues too long
     ASR_MAX_WAIT  maximum seconds to wait on ASR rate limit before falling back
     MT_PROVIDER   groq (default) | gemini | local
     MT_FALLBACK   none (default) | groq | gemini | local  -- fallback when primary translator fails or queues too long

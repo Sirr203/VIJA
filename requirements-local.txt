@@ -5,6 +5,7 @@
 faster-whisper
 # faster-whisper 1.2.1 calls av.open(..., metadata_errors="ignore"), removed in PyAV 19
 av>=11,<19
+numpy
 ctranslate2
 transformers
 sentencepiece

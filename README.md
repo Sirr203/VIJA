@@ -86,8 +86,8 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `GROQ_ASR_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for ASR (`/audio/transcriptions`) |
 | `GROQ_MT_BASE_URL` | `https://api.groq.com/openai/v1` | Optional OpenAI-compatible base URL for MT (`/chat/completions`) |
 | `GEMINI_API_KEY` | *(Optional)* | Google Gemini API key (optional when using Gemini provider) |
-| `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini` / `local`) |
-| `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini` / `local`) |
+| `ASR_PROVIDER` | `groq` | Speech recognition provider (`groq` / `gemini` / `local` / `tinyasr`) |
+| `ASR_FALLBACK` | `none` | Fallback recognizer when primary ASR hits `WaitTooLong` or HTTP 429/5xx (`none` / `groq` / `gemini` / `local` / `tinyasr`) |
 | `ASR_MAX_WAIT` | `3` | Maximum seconds to wait on ASR rate limit before falling back (when `ASR_FALLBACK` is enabled) |
 | `MT_PROVIDER` | `groq` | Translation provider (`groq` / `gemini` / `local`) |
 | `GROQ_MT_MODEL` | `openai/gpt-oss-120b` | Translation model on Groq |
@@ -97,6 +97,12 @@ The container runs as a non-root user, enforces `ACCESS_PASSWORD` (`REQUIRE_PASS
 | `LOCAL_ASR_MODEL` | `small` | faster-whisper model name/path for `ASR_PROVIDER=local` |
 | `LOCAL_ASR_COMPUTE_TYPE` | `int8` | faster-whisper compute type (CPU) |
 | `LOCAL_ASR_VAD_FILTER` | `1` | Enable Silero VAD filtering in faster-whisper |
+| `LOCAL_TINYASR_LIB` | `models/tinyasr.dll` (Windows; `models/libtinyasr.so` Linux, `models/libtinyasr.dylib` macOS) | Path to locally built tinyasr shared library for `ASR_PROVIDER=tinyasr` |
+| `LOCAL_TINYASR_MODEL_VI` | `models/vi.tzf` | Decompressed tinyasr Vietnamese model |
+| `LOCAL_TINYASR_MODEL_JA` | `models/ja.tzf` | Decompressed tinyasr Japanese model |
+| `LOCAL_TINYASR_VAD` | `models/silero_vad.onnx` | Decompressed Silero VAD ONNX model for tinyasr |
+| `LOCAL_TINYASR_BEAM` | `4` | Beam width for tinyasr full-context passes |
+| `LOCAL_TINYASR_THREADS` | `1` | tinyasr worker threads |
 | `LOCAL_MT_MODEL` | `models/nllb-200-distilled-600M-ct2-int8` | Path to pre-converted NLLB-200 distilled 600M CTranslate2 int8 model |
 | `LOCAL_MT_COMPUTE_TYPE` | `int8` | CTranslate2 compute type (CPU) |
 | `LOCAL_MT_BEAM_SIZE` | `2` | Beam size for local NLLB translation |
@@ -128,7 +134,7 @@ GROQ_MT_MODEL=openai/gpt-oss-120b
 
 ### Local CPU providers (optional)
 
-Local providers are **optional** and are not installed by default or in the Docker image. Install them with `pip install -r requirements-local.txt`. Both run on CPU with int8 weights and target a ~8 GB RAM machine without GPU (combined model weights ~1.1 GB on disk).
+Local providers are **optional** and are not installed by default or in the Docker image. Install the Python dependencies with `pip install -r requirements-local.txt`. They run on CPU and target a ~8 GB RAM machine without GPU (NLLB-200 weights ~0.6 GB plus the selected ASR model; tinyasr INT4 models are ~35–40 MB each compressed).
 
 **Local ASR (`ASR_PROVIDER=local`)** — `faster-whisper`:
 - Default model: `small` (`LOCAL_ASR_MODEL`), `device=cpu`, `compute_type=int8`, `vad_filter` enabled (`LOCAL_ASR_VAD_FILTER=1`).
@@ -136,6 +142,18 @@ Local providers are **optional** and are not installed by default or in the Dock
 - `language` (ISO code like `vi`/`ja`), `vad_filter`, and `compute_type` are the documented `faster-whisper`/CTranslate2 parameters (verified with `faster-whisper 1.2.1`, `av 18.1.1`, `ctranslate2 4.9.4`). Segment filtering reuses the same `no_speech_prob`/`avg_logprob`/`compression_ratio` thresholds as `clean_transcript`.
 - Per-language model override is supported via `LOCAL_ASR_MODEL_VI` / `LOCAL_ASR_MODEL_JA`; no specific fine-tuned Vietnamese/Japanese model has been verified yet, so no model path/conversion recipe is documented here.
 - Note: `requirements-local.txt` pins `av>=11,<19` because faster-whisper 1.2.1 calls `av.open(..., metadata_errors="ignore")`, which fails with PyAV 19.
+
+**Local ASR candidate (`ASR_PROVIDER=tinyasr`)** — tinyasr (Apache-2.0, Rust, INT4 Zipformer):
+- Disabled by default; `app/services/tinyasr.py` is imported lazily by the factory only when `ASR_PROVIDER=tinyasr` or `ASR_FALLBACK=tinyasr`. It uses Python stdlib at import time; PyAV/NumPy are used lazily to decode input audio to 16 kHz mono float32.
+- Requires a shared library built from a **local copy** of <https://github.com/dkaraush/tinyasr> (do not edit the upstream repo). The C ABI was checked against upstream `include/tinyasr.h` and `src/ffi.rs` (version 10). In the local copy, add `"cdylib"` to `[lib] crate-type` in `Cargo.toml` (for example `crate-type = ["rlib", "staticlib", "cdylib"]`) and build:
+  ```bash
+  cargo build --release --features c-api
+  ```
+  Copy `target/release/tinyasr.dll` (Windows; `libtinyasr.so` on Linux, `libtinyasr.dylib` on macOS) into `models/` or set `LOCAL_TINYASR_LIB`.
+- Decompress the upstream models `vi.tzf.gz`, `ja.tzf.gz`, and `silero_vad.onnx.gz` into plain files under `models/` (`models/` is gitignored): `models/vi.tzf`, `models/ja.tzf`, `models/silero_vad.onnx`. Build verified on Windows with Rust 1.101.0 (`x86_64-pc-windows-gnu`); `tinyasr_version()` returned `10`.
+- Runtime behavior: each language model is loaded once and reused. Every `transcribe` call creates a fresh `tinyasr_file` object on the calling thread with **exactly one** language code obtained from `tinyasr_lang` (`vi.tzf` reports `vi`; `ja.tzf` reports `ja`, `ja-Hira`, `ja-Kana`, and `ja` is selected for Japanese requests). Audio is passed as 16 kHz mono float PCM; JSON word arrays returned by `tinyasr_file_next` are drained and joined into text (honoring the `join` flag), and the file object is always freed in a `finally` block. Model loading/freeing is locked; separate requests use separate file objects because library file/session objects are not thread-safe while a model may serve several sessions.
+- Tests: mock unit tests always run; real model tests run only with `RUN_LOCAL_MODEL_TESTS=1`. The real test is a load/decode smoke test on silence, not an accuracy benchmark.
+- **Unverified on real speech:** `data/audio_eval/` is not present in this repository, so tinyasr has **not** been benchmarked on real Vietnamese/Japanese audio here. Do not claim tinyasr is better than Whisper until `bench_asr.py` is run on your recordings (see below). Upstream model/license: Apache-2.0; Silero VAD: MIT.
 
 **Local MT (`MT_PROVIDER=local`)** — NLLB-200 distilled 600M via CTranslate2 int8:
 - Language codes used: `vie_Latn` (Vietnamese) and `jpn_Jpan` (Japanese).
@@ -182,6 +200,22 @@ On 2026-12-26 the refreshed local Groq key returned HTTP 200 from `GET /openai/v
 - Local latency and RSS are single-run measurements and vary slightly between runs on the same machine (an earlier run on this machine measured vi → ja 574.2 / 744.7 ms and ja → vi 669.1 / 881.4 ms median / p90).
 - NLLB-200 is not an LLM and ignores `tone` and conversation `context` (see [Local CPU providers](#local-cpu-providers-optional)).
 - Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the single-request Groq spot check below.
+
+### ASR providers benchmark (not yet measured)
+
+`bench_asr.py` measures WER (Vietnamese) / CER (Japanese), per-request latency (median / p90), and peak process RSS for `groq`, `faster-whisper-small`, `phowhisper-small`, and `tinyasr`. Each provider configuration runs in its own subprocess so peak RSS values do not blend. For tinyasr, the default run tests all four combinations of `beam=1`/`beam=4` and `threads=1`/`threads=4`.
+
+The script requires **real recordings** in `data/audio_eval/` plus a JSON object mapping filename to reference transcript (`data/audio_eval/refs_vi.json` or `refs_ja.json`, or pass `--refs`). It never generates or substitutes audio. Because no `data/audio_eval/` recordings are tracked in this repository, **no real-audio WER/CER/latency/RAM numbers are available yet** for tinyasr, PhoWhisper-small, faster-whisper small, or Groq; the table below is intentionally absent until measured on real audio.
+
+```bash
+python bench_asr.py --lang vi --audio-dir data/audio_eval --refs data/audio_eval/refs_vi.json
+python bench_asr.py --lang ja --audio-dir data/audio_eval --refs data/audio_eval/refs_ja.json
+```
+
+- `phowhisper-small` uses `vinai/PhoWhisper-small` via `transformers` + PyTorch CPU (`PHOWHISPER_MODEL` overrides the model id); install `torch` and `transformers` first.
+- `tinyasr` uses the locally built `LOCAL_TINYASR_LIB` and decompressed models described above; override the matrix with `--tinyasr-beams` / `--tinyasr-threads`.
+- The first clip warms up local models (including model load; recorded separately as `warmup_ms`, excluded from latency stats). Fewer than 30 scored real clips prints an explicit insufficient-sample warning (`n < 30` is not enough to draw conclusions).
+- Use `--json-out bench_asr_<lang>.json` for per-clip rows, summaries, and machine info.
 
 ### Live Groq spot check (2026-12-26)
 
