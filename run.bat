@@ -6,7 +6,7 @@ echo ========================================================
 echo.
 
 if not exist .venv (
-    echo [!] Virtual environment (.venv) not found. Creating virtual environment...
+    echo [!] Virtual environment ^(.venv^) not found. Creating virtual environment...
     py -3.12 -m venv .venv 2>nul || python -m venv .venv
     echo [i] Installing required dependencies...
     .venv\Scripts\python -m pip install -r requirements.txt
@@ -15,7 +15,7 @@ if not exist .venv (
 if not exist .env (
     echo [!] .env file not found. Generating from .env.example...
     copy .env.example .env
-    echo [!] Please open .env and enter your GROQ_API_KEY (from console.groq.com) before running!
+    echo [!] Please open .env and enter your GROQ_API_KEY ^(from console.groq.com^) before running!
     pause
     exit /b 1
 )
