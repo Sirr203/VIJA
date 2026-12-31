@@ -8,3 +8,6 @@ audio/
 models/
 *.csv
 *.zip
+data/audio_eval/
+eval_artifacts_backup/
+eval_results/

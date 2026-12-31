@@ -141,7 +141,7 @@ Local providers are **optional** and are not installed by default or in the Dock
 - The model is loaded lazily once per model name and reused; transcription is serialized with a thread lock because the pipeline calls `interpret` via `asyncio.to_thread`.
 - `language` (ISO code like `vi`/`ja`), `vad_filter`, and `compute_type` are the documented `faster-whisper`/CTranslate2 parameters (verified with `faster-whisper 1.2.1`, `av 18.1.1`, `ctranslate2 4.9.4`). Segment filtering reuses the same `no_speech_prob`/`avg_logprob`/`compression_ratio` thresholds as `clean_transcript`.
 - Per-language model override is supported via `LOCAL_ASR_MODEL_VI` / `LOCAL_ASR_MODEL_JA`; no specific fine-tuned Vietnamese/Japanese model has been verified yet, so no model path/conversion recipe is documented here.
-- Recommended `ja` Groq fallback for `ASR_PROVIDER=per_language` (`ASR_FALLBACK=local`): measured on the JA eval set (`n=30`, `faster-whisper` small, CPU int8) at **CER 8.82%**, median latency **4021.985 ms**, p90 **4779.834 ms** (from `eval_results/bench_asr_ja.json`).
+- Recommended `ja` Groq fallback for `ASR_PROVIDER=per_language` (`ASR_FALLBACK=local`): measured on the JA eval set (`n=30`, `faster-whisper` small, CPU int8) at **CER 8.82%**, median latency **4021.985 ms**, p90 **4779.834 ms** (see the ASR benchmark below).
 - Note: `requirements-local.txt` pins `av>=11,<19` because faster-whisper 1.2.1 calls `av.open(..., metadata_errors="ignore")`, which fails with PyAV 19.
 
 **Local ASR candidate (`ASR_PROVIDER=tinyasr`)** — tinyasr (Apache-2.0, Rust, INT4 Zipformer):
@@ -154,7 +154,7 @@ Local providers are **optional** and are not installed by default or in the Dock
 - Decompress the upstream models `vi.tzf.gz`, `ja.tzf.gz`, and `silero_vad.onnx.gz` into plain files under `models/` (`models/` is gitignored): `models/vi.tzf`, `models/ja.tzf`, `models/silero_vad.onnx`. Build verified on Windows with Rust 1.101.0 (`x86_64-pc-windows-gnu`); `tinyasr_version()` returned `10`.
 - Runtime behavior: each language model is loaded once and reused. Every `transcribe` call creates a fresh `tinyasr_file` object on the calling thread with **exactly one** language code obtained from `tinyasr_lang` (`vi.tzf` reports `vi`; `ja.tzf` reports `ja`, `ja-Hira`, `ja-Kana`, and `ja` is selected for Japanese requests). Audio is passed as 16 kHz mono float PCM; JSON word arrays returned by `tinyasr_file_next` are drained and joined into text (honoring the `join` flag), and the file object is always freed in a `finally` block. Model loading/freeing is locked; separate requests use separate file objects because library file/session objects are not thread-safe while a model may serve several sessions.
 - Tests: mock unit tests always run; real model tests run only with `RUN_LOCAL_MODEL_TESTS=1`. The real test is a load/decode smoke test on silence, not an accuracy benchmark.
-- **Unverified on real speech:** `data/audio_eval/` is not present in this repository, so tinyasr has **not** been benchmarked on real Vietnamese/Japanese audio here. Do not claim tinyasr is better than Whisper until `bench_asr.py` is run on your recordings (see below). Upstream model/license: Apache-2.0; Silero VAD: MIT.
+- **Measured on local eval audio only:** `data/audio_eval/` is not tracked in this repository. The benchmark below reports measured results on local eval audio (`n=30` clips per language, one podcast per language); rerun `bench_asr.py` on your own recordings before generalizing. Upstream model/license: Apache-2.0; Silero VAD: MIT.
 
 **Local MT (`MT_PROVIDER=local`)** — NLLB-200 distilled 600M via CTranslate2 int8:
 - Language codes used: `vie_Latn` (Vietnamese) and `jpn_Jpan` (Japanese).
@@ -202,11 +202,28 @@ On 2026-12-26 the refreshed local Groq key returned HTTP 200 from `GET /openai/v
 - NLLB-200 is not an LLM and ignores `tone` and conversation `context` (see [Local CPU providers](#local-cpu-providers-optional)).
 - Local latency/RAM numbers apply to this CPU-only machine and are not directly comparable to the single-request Groq spot check below.
 
-### ASR providers benchmark (not yet measured)
+### ASR providers benchmark (measured)
 
 `bench_asr.py` measures WER (Vietnamese) / CER (Japanese), per-request latency (median / p90), and peak process RSS for `groq`, `faster-whisper-small`, `phowhisper-small`, and `tinyasr`. Each provider configuration runs in its own subprocess so peak RSS values do not blend. For tinyasr, the default run tests all four combinations of `beam=1`/`beam=4` and `threads=1`/`threads=4`.
 
-The script requires **real recordings** in `data/audio_eval/` plus a JSON object mapping filename to reference transcript (`data/audio_eval/refs_vi.json` or `refs_ja.json`, or pass `--refs`). It never generates or substitutes audio. Because no `data/audio_eval/` recordings are tracked in this repository, **no real-audio WER/CER/latency/RAM numbers are available yet** for tinyasr, PhoWhisper-small, faster-whisper small, or Groq; the table below is intentionally absent until measured on real audio.
+Measured results below use **n=30** clips per language from **one podcast per language**, with **per-clip mean** WER/CER. References come from the podcast script and were **not manually verified**; **faster-whisper was used for QC**. Latency excludes warmup (`warmup_ms` in the JSON output). `data/audio_eval/` is not tracked in this repository.
+
+| Language | Provider | Model / config | Metric | n ok/att | Mean (per-clip) | Latency median / p90 | Peak RSS / delta |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Vietnamese (`vi`) | Groq | `whisper-large-v3` | WER | 30/30 | 2.61% | 7001 / 7561 ms | 41.8 MB / +20.2 MB |
+| Vietnamese (`vi`) | faster-whisper | `small` (CPU int8) | WER | 30/30 | 9.91% | 4285 / 6995 ms | 713.7 MB / +692.1 MB |
+| Vietnamese (`vi`) | tinyasr | beam=1, threads=1 | WER | 30/30 | 3.66% | 684 / 978 ms | 125.5 MB / +103.9 MB |
+| Vietnamese (`vi`) | tinyasr | beam=1, threads=4 | WER | 30/30 | 3.66% | 330 / 467 ms | 138.9 MB / +117.3 MB |
+| Vietnamese (`vi`) | tinyasr | beam=4, threads=1 | WER | 30/30 | 3.21% | 765 / 1021 ms | 125.8 MB / +104.3 MB |
+| Vietnamese (`vi`) | tinyasr | beam=4, threads=4 | WER | 30/30 | 3.21% | 441 / 530 ms | 138.5 MB / +117.0 MB |
+| Japanese (`ja`) | Groq | `whisper-large-v3` | CER | 30/30 | 5.96% | 7049 / 7461 ms | 42.0 MB / +20.3 MB |
+| Japanese (`ja`) | faster-whisper | `small` (CPU int8) | CER | 30/30 | 8.82% | 4022 / 4780 ms | 713.5 MB / +691.8 MB |
+| Japanese (`ja`) | tinyasr | beam=1, threads=1 | CER | 30/30 | 22.46% | 756 / 898 ms | 133.4 MB / +111.7 MB |
+| Japanese (`ja`) | tinyasr | beam=1, threads=4 | CER | 30/30 | 22.46% | 385 / 460 ms | 143.8 MB / +122.2 MB |
+| Japanese (`ja`) | tinyasr | beam=4, threads=1 | CER | 30/30 | 25.41% | 844 / 989 ms | 133.2 MB / +111.6 MB |
+| Japanese (`ja`) | tinyasr | beam=4, threads=4 | CER | 30/30 | 25.41% | 439 / 541 ms | 144.2 MB / +122.5 MB |
+
+The script requires **real recordings** in `data/audio_eval/` plus a JSON object mapping filename to reference transcript (`data/audio_eval/refs_vi.json` or `refs_ja.json`, or pass `--refs`). It never generates or substitutes audio. `phowhisper-small` was not included in these measured runs.
 
 ```bash
 python bench_asr.py --lang vi --audio-dir data/audio_eval --refs data/audio_eval/refs_vi.json
@@ -227,7 +244,7 @@ A single live ASR request and a single live MT request were run on this machine 
 | ASR | `whisper-large-v3` | 0.6 s synthetic 440 Hz tone WAV generated by the helper in `tests/test_tone_ws.py` (not human speech) | 437.0 ms | HTTP 200; transcript `"Hãy subscribe cho kênh Ghiền Mì Gõ..."` is a known Whisper hallucination on non-speech audio, not valid recognition accuracy |
 | MT (vi → ja) | `openai/gpt-oss-120b` | `"Xin chào, hôm nay thời tiết đẹp quá."` | 667.2 ms | `"こんにちは、今日は天気が…ですか？"` (output recorded verbatim) |
 
-The earlier n = 20 historical Groq latency table (ASR/MT/end-to-end medians and p90s) is superseded by this live spot check because it could not be re-measured here: the original audio clips are not tracked in this repository. The WER/CER table below remains explicitly historical.
+The earlier n = 20 historical Groq latency table (ASR/MT/end-to-end medians and p90s) is superseded by this live spot check because it could not be re-measured here: the original audio clips are not tracked in this repository. The WER/CER table below remains explicitly historical and is superseded by the measured ASR providers benchmark above.
 
 ### Recognition Accuracy (WER / CER — historical Groq run)
 
@@ -244,7 +261,7 @@ The earlier n = 20 historical Groq latency table (ASR/MT/end-to-end medians and 
 
 ## Test Data
 
-- **Data Source:** Audio clips were sampled from public videos for private testing and are excluded from the repository (enforced via `.gitignore`).
+- **Data Source:** Audio clips were sampled from public videos/podcasts (one podcast per language for the measured ASR benchmark) for private testing and are excluded from the repository (`data/audio_eval/`, `eval_artifacts_backup/`, and `eval_results/` are enforced via `.gitignore`).
 - **MT Evaluation Draft:** `data/mt_eval.json` contains 50 AI-drafted Vietnamese–Japanese text pairs, explicitly marked `draft_unverified` and not reviewed by a native speaker; it is used only by `bench_mt.py` for rough relative comparisons.
 - **Latency Variability:** Clip durations vary, so latency figures are intended for general reference.
 - **Metric Evaluation:** WER/CER accuracy scores are calculated solely for clips with valid ground truth references (clips with empty string `""` in reference files bypass error calculations and record timing only).
