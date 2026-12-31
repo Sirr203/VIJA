@@ -6,7 +6,7 @@ class Segmenter {
     this.threshold = o.threshold ?? 0.015;      // RMS threshold to consider as speech
     this.endSilenceMs = o.endSilenceMs ?? 800;  // Duration of silence required to commit utterance
     this.minSpeechMs = o.minSpeechMs ?? 250;    // Shorter durations are considered noise
-    this.maxMs = o.maxMs ?? 15000;              // Force cut if speech exceeds this duration
+    this.maxMs = o.maxMs ?? 28000;              // Force cut below the server's 30s audio limit
     this.prerollFrames = o.prerollFrames ?? 8;  // Retain ~0.35s of audio prior to speech onset
     this.level = 0;
     this.reset();
@@ -94,6 +94,37 @@ class Tap extends AudioWorkletProcessor {
 registerProcessor("tap", Tap);
 `;
 
+// Serialize AudioContext suspend/resume so a fast reply cannot leave the context suspended.
+function makePauseController(ctx, reset) {
+  let paused = false;
+  let pending = Promise.resolve();
+  const suspend = () => {
+    if (!paused) return;
+    if (ctx.state === "running" && ctx.suspend) {
+      pending = pending.then(() => {
+        if (!paused || ctx.state !== "running") return;
+        return Promise.resolve(ctx.suspend()).catch(() => {});
+      });
+    }
+  };
+  return {
+    pause() {
+      reset();
+      paused = true;
+      suspend();
+    },
+    resume() {
+      reset();
+      if (!paused) return;
+      paused = false;
+      pending = pending.then(() => {
+        if (paused || ctx.state !== "suspended" || !ctx.resume) return;
+        return Promise.resolve(ctx.resume()).catch(() => {});
+      });
+    },
+  };
+}
+
 // Activate mic and listen continuously. Returns { stop(), pause(), resume() }. Throws if mic permission fails.
 async function startHandsFree({ onUtterance, onLevel, getThreshold }) {
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -101,6 +132,7 @@ async function startHandsFree({ onUtterance, onLevel, getThreshold }) {
   });
   const ctx = new AudioContext();
   const seg = new Segmenter();
+  let pauseControl;
   try {
     const url = URL.createObjectURL(new Blob([TAP_PROCESSOR], { type: "text/javascript" }));
     try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
@@ -112,6 +144,7 @@ async function startHandsFree({ onUtterance, onLevel, getThreshold }) {
     mute.gain.value = 0;
     source.connect(tap);
     tap.connect(mute).connect(ctx.destination);
+    pauseControl = makePauseController(ctx, () => seg.reset());
 
     tap.port.onmessage = (e) => {
       if (getThreshold) seg.threshold = getThreshold();
@@ -130,14 +163,12 @@ async function startHandsFree({ onUtterance, onLevel, getThreshold }) {
       ctx.close();
     },
     pause() {
-      seg.reset();
-      if (ctx.state === "running") ctx.suspend();
+      pauseControl.pause();
     },
     resume() {
-      seg.reset();
-      if (ctx.state === "suspended") ctx.resume();
+      pauseControl.resume();
     },
   };
 }
 
-if (typeof module !== "undefined") module.exports = { Segmenter, resample, startHandsFree };
+if (typeof module !== "undefined") module.exports = { Segmenter, makePauseController, resample, startHandsFree };
