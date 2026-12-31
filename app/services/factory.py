@@ -1,9 +1,15 @@
 import os
 
 from app.services.base import Interpreter, SpeechRecognizer, Translator
+from app.services.routing import (
+    PerLanguageRecognizer,
+    is_per_language_provider,
+    normalize_provider,
+)
 
 
-def _recognizer(provider: str, max_wait: float | None = None) -> SpeechRecognizer:
+def _recognizer(provider: str, max_wait: float | None = None, **options) -> SpeechRecognizer:
+    provider = normalize_provider(provider)
     if provider == "groq":
         from app.services.groq import GroqRecognizer
         return GroqRecognizer(max_wait=max_wait)
@@ -15,7 +21,15 @@ def _recognizer(provider: str, max_wait: float | None = None) -> SpeechRecognize
         return LocalRecognizer()
     if provider == "tinyasr":
         from app.services.tinyasr import TinyAsrRecognizer
-        return TinyAsrRecognizer()
+        return TinyAsrRecognizer(**options)
+    if is_per_language_provider(provider):
+        return PerLanguageRecognizer(
+            {
+                "vi": _recognizer("tinyasr", beam=4, threads=4),
+                "ja": _recognizer("groq", max_wait=max_wait),
+            },
+            providers={"vi": "tinyasr", "ja": "groq"},
+        )
     raise ValueError(f"Invalid ASR_PROVIDER: {provider}")
 
 
@@ -36,8 +50,9 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
     """Select service providers via environment variables. Lazy import allows testing without SDKs.
 
     MODE          two_step (default) | one_step (Gemini only)
-    ASR_PROVIDER  groq (default) | gemini | local | tinyasr
-    ASR_FALLBACK  none (default) | groq | gemini | local | tinyasr  -- fallback when primary ASR fails or queues too long
+    ASR_PROVIDER  groq (default) | gemini | local | tinyasr | per_language
+                  per_language routes vi -> tinyasr (beam 4, threads 4) and ja -> groq
+    ASR_FALLBACK  none (default) | groq | gemini | local | tinyasr | per_language  -- fallback when primary ASR fails or queues too long
     ASR_MAX_WAIT  maximum seconds to wait on ASR rate limit before falling back
     MT_PROVIDER   groq (default) | gemini | local
     MT_FALLBACK   none (default) | groq | gemini | local  -- fallback when primary translator fails or queues too long
@@ -54,8 +69,8 @@ def build_interpreter(mode: str | None = None, tone: str | None = None) -> Inter
 
     from app.services.pipeline import TwoStepInterpreter
 
-    asr_provider = os.getenv("ASR_PROVIDER", "groq").lower()
-    asr_fallback = os.getenv("ASR_FALLBACK", "none").lower()
+    asr_provider = normalize_provider(os.getenv("ASR_PROVIDER", "groq"))
+    asr_fallback = normalize_provider(os.getenv("ASR_FALLBACK", "none"))
     use_asr_fallback = asr_fallback != "none" and asr_fallback != asr_provider
     asr_max_wait = float(os.getenv("ASR_MAX_WAIT", "3")) if use_asr_fallback else None
     recognizer = _recognizer(asr_provider, max_wait=asr_max_wait)

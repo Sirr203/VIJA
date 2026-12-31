@@ -1,15 +1,15 @@
 """Reproduce shared Groq ASR quota contention with 2 peers (virtual clock).
 
 Scenario: 2 peers each send 15 utterances/minute (per-peer AUDIO_PER_MIN=15,
-4s apart), sharing a GROQ_ASR_RPM=20 quota.
+4s apart), sharing a GROQ_ASR_RPM=10 quota (default; override with --rpm).
 
 Modes:
-  * --global-bucket (default): one process-wide RateLimiter(20, 60s) gates
+  * --global-bucket (default): one process-wide RateLimiter(rpm, 60s) gates
     every peer before the primary recognizer. Excess requests either wait for
     the window to roll (no fallback) or fall back after max_wait (fallback on).
   * --no-global-bucket: no shared app-level bucket; each peer has its own
-    per-peer GroqRecognizer limiter (15 <= 20), so all 30 requests hit the
-    primary provider.
+    per-peer GroqRecognizer limiter (15 <= rpm when rpm >= 15), so all 30
+    requests hit the primary provider.
 
 This is a deterministic virtual-clock simulation with a fake HTTP client that
 returns instantly and a fake fallback recognizer whose configured latency is
@@ -124,7 +124,7 @@ def run_simulation(
     peers: int = 2,
     per_peer: int = 15,
     interval_s: float = 4.0,
-    rpm: int = 20,
+    rpm: int = 10,
     use_fallback: bool = False,
     max_wait: float | None = 3.0,
     fallback_latency_ms: float = 1500.0,
@@ -247,7 +247,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--peers", type=int, default=2)
     ap.add_argument("--per-peer", type=int, default=15)
     ap.add_argument("--interval", type=float, default=4.0)
-    ap.add_argument("--rpm", type=int, default=20)
+    ap.add_argument("--rpm", type=int, default=10)
     ap.add_argument("--fallback", action="store_true")
     ap.add_argument("--max-wait", type=float, default=3.0)
     ap.add_argument("--fallback-latency-ms", type=float, default=1500.0)

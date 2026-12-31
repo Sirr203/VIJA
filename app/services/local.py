@@ -86,6 +86,8 @@ class LocalRecognizer(SpeechRecognizer):
       LOCAL_ASR_VAD_FILTER   "1"/"0" (default: 1)
     """
 
+    provider = "local"
+
     def __init__(
         self,
         model_name: str | None = None,

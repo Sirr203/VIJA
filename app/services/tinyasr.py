@@ -1,6 +1,7 @@
 """Optional tinyasr local ASR provider (C ABI via ctypes).
 
-Lazy and disabled by default: selected only with ``ASR_PROVIDER=tinyasr``.
+Lazy and disabled by default: selected with ``ASR_PROVIDER=tinyasr``, as an
+``ASR_FALLBACK=tinyasr``, or as the ``vi`` route of ``ASR_PROVIDER=per_language``.
 Build the shared library from a local copy of https://github.com/dkaraush/tinyasr
 with ``"cdylib"`` added to the Cargo.toml ``crate-type`` list, then run::
 
@@ -204,6 +205,8 @@ class TinyAsrRecognizer(SpeechRecognizer):
       LOCAL_TINYASR_BEAM       beam width for full-context passes (default: 4)
       LOCAL_TINYASR_THREADS    library worker threads (default: 1)
     """
+
+    provider = "tinyasr"
 
     def __init__(
         self,

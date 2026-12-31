@@ -1,6 +1,14 @@
+import os
 import unittest
+from unittest.mock import patch
 
-from app.services.groq import ApiError, GroqRecognizer, GroqTranslator, clean_transcript
+from app.services.groq import (
+    DEFAULT_ASR_RPM,
+    ApiError,
+    GroqRecognizer,
+    GroqTranslator,
+    clean_transcript,
+)
 from app.services.limits import RateLimiter, WaitTooLong, with_retry
 
 
@@ -33,6 +41,17 @@ class CleanTranscriptTests(unittest.TestCase):
 
 
 class RecognizerTests(unittest.TestCase):
+    def test_default_asr_rpm_matches_observed_limit_of_10(self):
+        self.assertEqual(DEFAULT_ASR_RPM, 10)
+        with patch.dict(os.environ, {}, clear=True):
+            asr = GroqRecognizer(http=FakeHTTP({"text": "ok"}))
+        self.assertEqual(asr._limiter.max_calls, 10)
+
+    def test_groq_asr_rpm_env_overrides_default(self):
+        with patch.dict(os.environ, {"GROQ_ASR_RPM": "7"}, clear=True):
+            asr = GroqRecognizer(http=FakeHTTP({"text": "ok"}))
+        self.assertEqual(asr._limiter.max_calls, 7)
+
     def test_sends_iso_language_model_and_extension(self):
         http = FakeHTTP({"text": "xin chào"})
         asr = GroqRecognizer(http=http, model="whisper-large-v3", prompt="Thân Phú Sĩ")

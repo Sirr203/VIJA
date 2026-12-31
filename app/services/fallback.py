@@ -22,9 +22,10 @@ class FallbackRecognizer(SpeechRecognizer):
         except Exception as exc:
             if isinstance(exc, WaitTooLong) or is_retryable(exc):
                 log.warning(
-                    "Primary recognizer failed (%s: %s), falling back to secondary",
+                    "Primary recognizer failed (%s: %s), falling back to %s",
                     type(exc).__name__,
                     exc,
+                    type(self.secondary).__name__,
                 )
                 return self.secondary.transcribe(audio, mime, language)
             raise

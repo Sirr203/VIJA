@@ -14,8 +14,10 @@ from app.rooms import Peer, Room
 from app.security import SlidingWindow
 from app.services.base import Interpretation, SpeechRecognizer, Translator
 from app.services.fallback import FallbackRecognizer
+from app.services.groq import GroqRecognizer
 from app.services.limits import RateLimiter
 from app.services.pipeline import TwoStepInterpreter
+from app.services.routing import PerLanguageRecognizer
 from scripts.repro_asr_quota import main as repro_main
 from scripts.repro_asr_quota import run_simulation
 
@@ -155,11 +157,67 @@ class GlobalAsrLimitTests(unittest.TestCase):
         ]
         self.assertEqual(errors, [])
 
-    def test_global_limiter_is_configurable_from_groq_asr_rpm_default_20(self):
-        expected = int(os.getenv("GROQ_ASR_RPM", "20"))
+    def test_global_limiter_is_configurable_from_groq_asr_rpm_default_10(self):
+        expected = int(os.getenv("GROQ_ASR_RPM", "10"))
         self.assertEqual(main_mod.GROQ_ASR_RPM, expected)
+        self.assertIsNotNone(main_mod.asr_global_rate)
         self.assertEqual(main_mod.asr_global_rate.max_calls, expected)
-        self.assertEqual(expected, 20)  # GROQ_ASR_RPM is unset in the test environment
+        self.assertEqual(expected, 10)  # GROQ_ASR_RPM is unset in the test environment
+
+    def test_global_limiter_only_gates_languages_routed_to_groq(self):
+        room = Room("TST456")
+        peer_vi = Peer(FakeWS(), "vi", client_id="c1")
+        peer_ja = Peer(FakeWS(), "ja", client_id="c2")
+        room.peers = [peer_vi, peer_ja]
+        wav = make_loud_wav()
+        audio_rate = SlidingWindow(limit=15, period=60.0, clock=lambda: 0.0)
+        global_rate = RateLimiter(
+            max_calls=1, period=60.0, clock=lambda: 0.0, sleep=lambda _s: None
+        )
+
+        class GroqHTTPStub:
+            def __init__(self):
+                self.calls = 0
+
+            def post(self, path, **kw):
+                self.calls += 1
+                return {"text": "こんにちは"}
+
+        http = GroqHTTPStub()
+        vi_rec = FakeRecognizer("Xin chào")
+        ja_rec = GroqRecognizer(http=http, rpm=10)
+        router = PerLanguageRecognizer(
+            {"vi": vi_rec, "ja": ja_rec},
+            providers={"vi": "tinyasr", "ja": "groq"},
+        )
+        fallback = FakeRecognizer("Xin chào fallback")
+        interp = TwoStepInterpreter(
+            FallbackRecognizer(router, fallback), FakeTranslator(), tone="auto"
+        )
+
+        async def run():
+            await main_mod.handle_audio(room, peer_vi, wav)
+            await main_mod.handle_audio(room, peer_vi, wav)
+            await main_mod.handle_audio(room, peer_ja, wav)
+            await main_mod.handle_audio(room, peer_ja, wav)
+
+        with patch.object(main_mod, "audio_rate", audio_rate), \
+             patch.object(main_mod, "asr_global_rate", global_rate), \
+             patch.object(main_mod, "interpreter", interp):
+            asyncio.run(run())
+
+        # vi (tinyasr route) never consumes the Groq bucket; ja consumes one slot
+        # and the next ja request is routed to the fallback interpreter.
+        self.assertEqual(vi_rec.calls, 2)
+        self.assertEqual(http.calls, 1)
+        self.assertEqual(fallback.calls, 1)
+        errors = [
+            msg
+            for peer in (peer_vi, peer_ja)
+            for msg in peer.ws.sent
+            if msg.get("type") == "error"
+        ]
+        self.assertEqual(errors, [])
 
 
 class GlobalBucketReproTests(unittest.TestCase):

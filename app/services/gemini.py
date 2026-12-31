@@ -85,6 +85,8 @@ class _Caller:
 
 
 class GeminiRecognizer(SpeechRecognizer):
+    provider = "gemini"
+
     def __init__(self, client=None, model: str = ASR_MODEL, max_wait: float | None = None):
         self._c = _Caller(client, model, max_wait)
 

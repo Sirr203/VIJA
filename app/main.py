@@ -23,8 +23,10 @@ from app.security import (
     read_hello,
 )
 from app.services.factory import build_interpreter
+from app.services.groq import DEFAULT_ASR_RPM
 from app.services.limits import RateLimiter, WaitTooLong
 from app.services.prompts import normalize_tone
+from app.services.routing import provider_uses_groq, uses_groq_asr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("google_genai.models").setLevel(logging.WARNING)
@@ -36,11 +38,12 @@ MIN_SPEECH_S = float(os.getenv("MIN_SPEECH_S", "0.4"))
 MIN_SPEECH_DBFS = float(os.getenv("MIN_SPEECH_DBFS", "-48"))
 MAX_AUDIO_S = float(os.getenv("MAX_AUDIO_S", "30"))
 # AUDIO_PER_MIN is a per-peer anti-spam limit. GROQ_ASR_RPM is a separate
-# process-wide admission cap shared by every peer/room before ASR is invoked,
-# so multiple peers cannot collectively queue more than GROQ_ASR_RPM ASR
-# requests per minute into the Groq client.
+# process-wide admission cap shared by every peer/room before a Groq ASR
+# request is invoked, so multiple peers cannot collectively queue more than
+# GROQ_ASR_RPM Groq ASR requests per minute. Default 10 matches the observed
+# Groq free-tier Whisper limit (10 RPM; 100 RPD is enforced by the API).
 AUDIO_PER_MIN = int(os.getenv("AUDIO_PER_MIN", "15"))
-GROQ_ASR_RPM = int(os.getenv("GROQ_ASR_RPM", "20"))
+GROQ_ASR_RPM = int(os.getenv("GROQ_ASR_RPM", str(DEFAULT_ASR_RPM)))
 AUTH_MAX_FAILS = int(os.getenv("AUTH_MAX_FAILS", "5"))
 AUTH_FAIL_WINDOW_S = float(os.getenv("AUTH_FAIL_WINDOW_S", "600"))
 MAX_ROOMS = int(os.getenv("MAX_ROOMS", "20"))
@@ -61,7 +64,7 @@ audio_rate = SlidingWindow(limit=AUDIO_PER_MIN, period=60.0)
 # Groq ASR RPM budget before a request reaches the interpreter/GroqRecognizer.
 asr_global_rate = (
     RateLimiter(max_calls=GROQ_ASR_RPM, period=60.0)
-    if os.getenv("ASR_PROVIDER", "groq").lower() == "groq"
+    if provider_uses_groq(os.getenv("ASR_PROVIDER", "groq"))
     else None
 )
 
@@ -87,6 +90,13 @@ def _fallback_only_interpreter(interp):
         return None
     from app.services.pipeline import TwoStepInterpreter
     return TwoStepInterpreter(secondary, translator, tone=getattr(interp, "tone", None))
+
+
+def _language_uses_groq(interp, language: str) -> bool:
+    """Whether the primary ASR path for this language is Groq (needs shared cap)."""
+    if not hasattr(interp, "recognizer"):
+        return True  # lightweight test doubles with no recognizer: gate all audio
+    return uses_groq_asr(getattr(interp, "recognizer", None), language)
 
 
 @asynccontextmanager
@@ -276,9 +286,11 @@ async def handle_audio(room: Room, peer: Peer, audio: bytes) -> None:
                 if interpreter is None:
                     interpreter = build_interpreter()
         target = interpreter
-        if asr_global_rate is not None:
+        if asr_global_rate is not None and _language_uses_groq(
+            interpreter, LANG_NAMES[peer.lang]
+        ):
             try:
-                # Fail fast when the process-wide ASR budget is exhausted;
+                # Fail fast when the process-wide Groq ASR budget is exhausted;
                 # route to the configured ASR fallback when one exists.
                 await asyncio.to_thread(asr_global_rate.acquire, 0.0)
             except WaitTooLong:

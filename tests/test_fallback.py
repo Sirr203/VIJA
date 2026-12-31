@@ -2,7 +2,7 @@ import unittest
 
 from app.services.base import SpeechRecognizer, Translator
 from app.services.fallback import FallbackRecognizer, FallbackTranslator
-from app.services.groq import ApiError
+from app.services.groq import ApiError, GroqRecognizer
 from app.services.limits import WaitTooLong
 
 
@@ -86,6 +86,29 @@ class FallbackRecognizerTests(unittest.TestCase):
         a = FakeASR("A")
         a.model = "whisper-large-v3"
         self.assertEqual(FallbackRecognizer(a, FakeASR("B")).model, "whisper-large-v3")
+
+    def test_daily_rpd_429_falls_back_without_waiting_futile_retry(self):
+        class RpdHTTP:
+            def __init__(self):
+                self.calls = 0
+
+            def post(self, path, **kw):
+                self.calls += 1
+                raise ApiError(
+                    429,
+                    "Rate limit reached ... requests per day (RPD): Limit 100, Used 100",
+                    retry_after="3600",
+                )
+
+        http = RpdHTTP()
+        primary = GroqRecognizer(http=http)
+        secondary = FakeASR("B")
+        out = FallbackRecognizer(primary, secondary).transcribe(
+            b"x", "audio/wav", "Japanese"
+        )
+        self.assertEqual(out, "B")
+        self.assertEqual(http.calls, 1)
+        self.assertEqual(secondary.calls, 1)
 
 
 if __name__ == "__main__":

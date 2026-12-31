@@ -177,6 +177,16 @@ def make_asr(lib, samples=(0.25, -0.5, 0.125), **kwargs):
 
 
 class TinyAsrLogicTests(unittest.TestCase):
+    _ENV_KEYS = ("LOCAL_TINYASR_BEAM", "LOCAL_TINYASR_THREADS")
+
+    def setUp(self):
+        self._saved_env = {
+            key: os.environ.pop(key) for key in self._ENV_KEYS if key in os.environ
+        }
+
+    def tearDown(self):
+        os.environ.update(self._saved_env)
+
     def test_transcribe_vi_and_ja_load_each_model_once_and_use_tinyasr_lang(self):
         lib = FakeTinyAsrLib()
         asr, decode_calls = make_asr(lib, samples=(0.25, -0.5, 0.125))
@@ -243,7 +253,8 @@ class TinyAsrLogicTests(unittest.TestCase):
 
     def test_beam_and_threads_override_via_constructor_and_env(self):
         lib = FakeTinyAsrLib()
-        asr, _ = make_asr(lib, beam=1, threads=4)
+        with patch.dict(os.environ, {}, clear=True):
+            asr, _ = make_asr(lib, beam=1, threads=4)
         asr.transcribe(b"a", "audio/wav", "Vietnamese")
         self.assertEqual(lib.thread_calls, [(lib.file_new_calls[0]["model"], 4)])
         self.assertEqual(lib.file_new_calls[0]["beam"], 1)

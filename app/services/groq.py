@@ -16,7 +16,7 @@ TIMEOUT_S = 20.0
 
 DEFAULT_ASR_MODEL = "whisper-large-v3"
 DEFAULT_MT_MODEL = "openai/gpt-oss-120b"
-DEFAULT_ASR_RPM = 20
+DEFAULT_ASR_RPM = 10
 DEFAULT_MT_RPM = 30
 
 # Legacy aliases for backward compatibility
@@ -110,6 +110,8 @@ def clean_transcript(result: dict) -> str:
 
 
 class GroqRecognizer(SpeechRecognizer):
+    provider = "groq"
+
     def __init__(self, http: GroqHTTP | None = None, model: str | None = None,
                  prompt: str | None = None, rpm: int | None = None,
                  prompt_vi: str | None = None, prompt_ja: str | None = None,

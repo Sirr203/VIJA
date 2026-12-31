@@ -10,6 +10,7 @@ from app.services.factory import build_interpreter
 from app.services.fallback import FallbackRecognizer
 from app.services.groq import GroqRecognizer, GroqTranslator
 from app.services.pipeline import TwoStepInterpreter
+from app.services.routing import PerLanguageRecognizer
 
 try:
     from google import genai
@@ -120,6 +121,61 @@ class FactoryDefaultsTests(unittest.TestCase):
             interp = build_interpreter()
         self.assertIsInstance(interp.recognizer, FallbackRecognizer)
         self.assertEqual(mock_rec.call_args_list[1].args, ("local",))
+
+    def test_per_language_asr_routes_vi_to_tinyasr_beam4_threads4_and_ja_to_groq(self):
+        vi_rec, ja_rec, mt_rec = object(), object(), object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "per_language",
+            "MT_PROVIDER": "local",
+            "GROQ_API_KEY": "",
+        }, clear=True), \
+             patch("app.services.tinyasr.TinyAsrRecognizer", return_value=vi_rec) as tiny_cls, \
+             patch("app.services.groq.GroqRecognizer", return_value=ja_rec) as groq_cls, \
+             patch("app.services.local.LocalTranslator", return_value=mt_rec):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, PerLanguageRecognizer)
+        self.assertIs(interp.recognizer.recognizer_for("vi"), vi_rec)
+        self.assertIs(interp.recognizer.recognizer_for("Japanese"), ja_rec)
+        self.assertEqual(interp.recognizer.providers, {"vi": "tinyasr", "ja": "groq"})
+        tiny_cls.assert_called_once_with(beam=4, threads=4)
+        groq_cls.assert_called_once_with(max_wait=None)
+
+    def test_per_language_provider_accepts_hyphen_alias(self):
+        vi_rec, ja_rec, mt_rec = object(), object(), object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "per-language",
+            "MT_PROVIDER": "local",
+            "GROQ_API_KEY": "",
+        }, clear=True), \
+             patch("app.services.tinyasr.TinyAsrRecognizer", return_value=vi_rec), \
+             patch("app.services.groq.GroqRecognizer", return_value=ja_rec), \
+             patch("app.services.local.LocalTranslator", return_value=mt_rec):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, PerLanguageRecognizer)
+        self.assertIs(interp.recognizer.recognizer_for("vi"), vi_rec)
+        self.assertIs(interp.recognizer.recognizer_for("ja"), ja_rec)
+
+    def test_per_language_asr_fallback_wraps_router_and_passes_max_wait(self):
+        vi_rec, fallback_rec, ja_rec, mt_rec = object(), object(), object(), object()
+        with patch.dict(os.environ, {
+            "ASR_PROVIDER": "per_language",
+            "ASR_FALLBACK": "tinyasr",
+            "ASR_MAX_WAIT": "2.5",
+            "MT_PROVIDER": "local",
+            "GROQ_API_KEY": "",
+        }, clear=True), \
+             patch("app.services.tinyasr.TinyAsrRecognizer", side_effect=[vi_rec, fallback_rec]) as tiny_cls, \
+             patch("app.services.groq.GroqRecognizer", return_value=ja_rec) as groq_cls, \
+             patch("app.services.local.LocalTranslator", return_value=mt_rec):
+            interp = build_interpreter()
+        self.assertIsInstance(interp.recognizer, FallbackRecognizer)
+        self.assertIsInstance(interp.recognizer.primary, PerLanguageRecognizer)
+        self.assertIs(interp.recognizer.primary.recognizer_for("vi"), vi_rec)
+        self.assertIs(interp.recognizer.primary.recognizer_for("ja"), ja_rec)
+        self.assertIs(interp.recognizer.secondary, fallback_rec)
+        self.assertEqual(tiny_cls.call_args_list[0].kwargs, {"beam": 4, "threads": 4})
+        self.assertEqual(tiny_cls.call_args_list[1].kwargs, {})
+        groq_cls.assert_called_once_with(max_wait=2.5)
 
 
 class HealthzEndpointTests(unittest.TestCase):
